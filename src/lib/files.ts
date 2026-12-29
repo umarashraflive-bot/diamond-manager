@@ -23,7 +23,11 @@ function webDownload(name: string, text: string, type: string) {
 /**
  * Save a text file and return a message saying where it landed.
  * - Web: browser download.
- * - APK: Documents/DiamondManager first, then the app folder.
+ * - APK: public Documents/DiamondManager first (visible in the Files app;
+ *   the receipt card already saves to public Pictures on the user's phone,
+ *   so public storage works there), then the Documents directory, finally
+ *   the app folder which always works. Every write is verified with stat
+ *   so a "saved" message is only shown when the file really exists.
  * Throws with a readable message if every location fails.
  */
 export async function saveTextFile(name: string, text: string, type = 'text/plain'): Promise<string> {
@@ -33,17 +37,20 @@ export async function saveTextFile(name: string, text: string, type = 'text/plai
   }
   try { await Filesystem.requestPermissions() } catch { /* fall through to the next location */ }
   const tries: { directory: Directory; path: string; label: string }[] = [
-    { directory: Directory.Documents, path: `DiamondManager/${name}`, label: `Save ho gaya: Documents/DiamondManager/${name}` },
-    { directory: Directory.External, path: `DiamondManager/${name}`, label: `Save ho gaya app ke folder mein: DiamondManager/${name}. Share button se bhej kar safe rakh lo.` },
+    { directory: Directory.ExternalStorage, path: `Documents/DiamondManager/${name}`, label: `File save ho gaya hai.\n\nJagah: Documents/DiamondManager folder\nFile: ${name}\n\nPhone ki Files app mein Documents > DiamondManager mein milegi.` },
+    { directory: Directory.Documents, path: `DiamondManager/${name}`, label: `File save ho gaya hai.\n\nJagah: Documents/DiamondManager folder\nFile: ${name}` },
+    { directory: Directory.External, path: `DiamondManager/${name}`, label: `File save ho gaya hai app ke folder mein.\n\nFile: ${name}\n\nYe folder Files app mein asani se nahi dikhta, is liye Share wale button se WhatsApp/email par bhej kar bhi safe rakh lo.` },
   ]
   let lastErr: unknown = null
   for (const t of tries) {
     try {
       await Filesystem.writeFile({ path: t.path, data: text, directory: t.directory, encoding: Encoding.UTF8, recursive: true })
+      const st = await Filesystem.stat({ path: t.path, directory: t.directory })
+      if (!st || !(st.size > 0)) throw new Error('file likhi gayi lekin size 0 hai')
       return t.label
     } catch (e) { lastErr = e }
   }
-  throw new Error(`File save nahi hui${lastErr instanceof Error ? `: ${lastErr.message}` : ''}`)
+  throw new Error(`File save nahi hui${lastErr instanceof Error ? `: ${lastErr.message}` : ''}\n\nShare wala button use kar ke file WhatsApp par bhej lo, woh kaam karta hai.`)
 }
 
 /**

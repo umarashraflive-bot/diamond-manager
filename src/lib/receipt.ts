@@ -74,9 +74,9 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   infoRows.push(['Date', niceDate(d.date)])
   const moneyRows: { label: string; value: string; color: string; bold?: boolean }[] = [
     { label: 'Total Amount', value: pkr(d.amountPkr), color: '#0f172a', bold: true },
+    { label: 'Paid', value: pkr(d.paidPkr), color: '#059669' },
   ]
   if (!isPaid) {
-    moneyRows.push({ label: 'Paid', value: pkr(d.paidPkr), color: '#059669' })
     moneyRows.push({ label: 'Pending', value: pkr(pending), color: '#e11d48', bold: true })
     if (d.dueDate) moneyRows.push({ label: 'Wapsi ki date', value: niceDate(d.dueDate), color: '#e11d48' })
   }
@@ -87,8 +87,13 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   const headerH = 246
   const rowH = 92
   const heroH = 224
-  const H = M * 2 + headerH + 56 + infoRows.length * rowH + 44 + heroH + 52
-    + moneyRows.length * rowH + 196
+  // Fixed card height: Paid and Pending cards are exactly the same size.
+  // Always reserve 3 info rows and 4 money rows, whatever is filled.
+  const infoSlots = 3
+  const moneySlots = 4
+  const footerH = 330     // Shukriya lines + stamp in its own band below
+  const H = M * 2 + headerH + 56 + infoSlots * rowH + 44 + heroH + 52
+    + moneySlots * rowH + 18 + footerH
 
   const canvas = document.createElement('canvas')
   canvas.width = W
@@ -172,6 +177,7 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   }
 
   for (const [label, value] of infoRows) drawRow(label, value)
+  y += (infoSlots - infoRows.length) * rowH
   y += 6
   dashed()
   y += 38
@@ -194,23 +200,35 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   y += heroH + 52
 
   for (const r of moneyRows) drawRow(r.label, r.value, r.color, r.bold)
+  // Reserved empty money slots keep Paid/Pending cards the same height.
+  const emptySlots = moneySlots - moneyRows.length
+  if (emptySlots > 0) {
+    if (isPaid) {
+      ctx.textAlign = 'center'
+      ctx.font = `700 38px ${FONT}`
+      ctx.fillStyle = '#059669'
+      ctx.fillText('✓ Full payment mil gayi hai', W / 2, y + (emptySlots * rowH) / 2)
+    }
+    y += emptySlots * rowH
+  }
   y += 18
   dashed()
 
-  // Footer.
+  // Footer: thank-you lines, then the stamp in its own clear band below
+  // them so it never covers the text.
   ctx.textAlign = 'center'
   ctx.font = `700 40px ${FONT}`
   ctx.fillStyle = '#334155'
-  ctx.fillText('Shukriya! 💎', W / 2, y + 78)
+  ctx.fillText('Shukriya! 💎', W / 2, y + 72)
   const footerName = fitText(ctx, `— ${shop}`, 700, 34, right - left - 40)
   ctx.fillStyle = a700
-  ctx.fillText(footerName, W / 2, y + 132)
+  ctx.fillText(footerName, W / 2, y + 128)
 
   // Stamp: green PAID when fully paid, red PENDING Rs X when udhaar remains.
   const stampText = isPaid ? '✓ PAID' : `PENDING ${pkr(pending)}`
   const stampColor = isPaid ? '#059669' : '#e11d48'
   ctx.save()
-  ctx.translate(W - M - 268, H - M - 118)
+  ctx.translate(W / 2, y + 238)
   ctx.rotate(-0.2)
   fitFont(ctx, stampText, 800, 46, W - M * 2 - PAD * 2 - 68)
   const tw = ctx.measureText(stampText).width

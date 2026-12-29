@@ -60,9 +60,9 @@ export const PrimaryBtn = ({ children, onClick, disabled, className = '' }: { ch
     className={`h-14 px-6 rounded-2xl bg-accent-600 active:bg-accent-700 disabled:opacity-40 text-white text-lg font-bold shadow-sm inline-flex items-center justify-center gap-2 ${className}`}>{children}</button>
 )
 
-export const SoftBtn = ({ children, onClick, className = '' }: { children: React.ReactNode; onClick?: () => void; className?: string }) => (
-  <button onClick={onClick}
-    className={`h-12 px-4 rounded-2xl bg-accent-50 dark:bg-slate-700 text-accent-700 dark:text-accent-300 font-semibold active:bg-accent-100 inline-flex items-center justify-center gap-2 ${className}`}>{children}</button>
+export const SoftBtn = ({ children, onClick, disabled, className = '' }: { children: React.ReactNode; onClick?: () => void; disabled?: boolean; className?: string }) => (
+  <button onClick={onClick} disabled={disabled}
+    className={`h-12 px-4 rounded-2xl bg-accent-50 dark:bg-slate-700 text-accent-700 dark:text-accent-300 font-semibold active:bg-accent-100 disabled:opacity-50 inline-flex items-center justify-center gap-2 ${className}`}>{children}</button>
 )
 
 export const TagBadge = ({ tag }: { tag: Tag }) => {

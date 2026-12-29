@@ -46,6 +46,13 @@ export default function App() {
   const [msg, setMsg] = useState('')
   const [msgErr, setMsgErr] = useState(false)
   const [backupBusy, setBackupBusy] = useState('')
+  // Backup result shown as a popup + inside the Backup card: the Settings
+  // message box sits at the very top of the sheet, far from the Backup card
+  // at the bottom, so save results there were easy to miss entirely.
+  const [backupMsg, setBackupMsg] = useState('')
+  const [backupMsgErr, setBackupMsgErr] = useState(false)
+  const [backupPopup, setBackupPopup] = useState(false)
+  const showBackupMsg = (text: string, err = false) => { setBackupMsg(text); setBackupMsgErr(err); setBackupPopup(true) }
   // Wrong-PIN guard: 3 wrong tries lock PIN entry for 30 seconds.
   const [pinFails, setPinFails] = useState(0)
   const [pinLockUntil, setPinLockUntil] = useState(0)
@@ -116,15 +123,16 @@ export default function App() {
   const exportBackup = async () => {
     const f = backupFile()
     setBackupBusy('save')
-    try { showMsg(await saveTextFile(f.name, f.text, 'application/json')) }
-    catch (e) { showMsg(e instanceof Error ? e.message : 'Backup save nahi hua.', true) }
+    setBackupMsg('Backup save ho raha hai…'); setBackupMsgErr(false)
+    try { showBackupMsg(await saveTextFile(f.name, f.text, 'application/json')) }
+    catch (e) { showBackupMsg(e instanceof Error ? e.message : 'Backup save nahi hua.', true) }
     finally { setBackupBusy('') }
   }
   const shareBackup = async () => {
     const f = backupFile()
     setBackupBusy('share')
-    try { showMsg(await shareTextFile(f.name, f.text, 'application/json', 'Diamond Manager Backup')) }
-    catch (e) { showMsg(e instanceof Error ? e.message : 'Backup share nahi hua.', true) }
+    try { showBackupMsg(await shareTextFile(f.name, f.text, 'application/json', 'Diamond Manager Backup')) }
+    catch (e) { showBackupMsg(e instanceof Error ? e.message : 'Backup share nahi hua.', true) }
     finally { setBackupBusy('') }
   }
   const importBackup = (f: File) => {
@@ -329,9 +337,10 @@ export default function App() {
               <h3 className="font-extrabold mb-1 flex items-center gap-2"><Icon name="archive" size={19} className="text-slate-400" />Backup</h3>
               <p className="text-sm text-slate-500 mb-3">Data is phone/browser mein save hai. Backup file bana kar WhatsApp/email par apne paas rakh lo. Doosre phone par yehi file import karne se record aa jayega.</p>
               <div className="flex gap-2">
-                <SoftBtn onClick={exportBackup} className="flex-1 !h-12"><Icon name="download" size={17} />{backupBusy === 'save' ? 'Save ho raha…' : 'Backup Save Karo'}</SoftBtn>
-                <SoftBtn onClick={shareBackup} className="flex-1 !h-12"><Icon name="share" size={17} />{backupBusy === 'share' ? 'Share ho raha…' : 'Backup Share Karo'}</SoftBtn>
+                <SoftBtn onClick={exportBackup} disabled={!!backupBusy} className="flex-1 !h-12"><Icon name="download" size={17} />{backupBusy === 'save' ? 'Save ho raha…' : 'Backup Save Karo'}</SoftBtn>
+                <SoftBtn onClick={shareBackup} disabled={!!backupBusy} className="flex-1 !h-12"><Icon name="share" size={17} />{backupBusy === 'share' ? 'Share ho raha…' : 'Backup Share Karo'}</SoftBtn>
               </div>
+              {backupMsg && <div className={`mt-3 border font-semibold rounded-2xl p-3 whitespace-pre-line ${backupMsgErr ? 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-900/30 dark:border-rose-800 dark:text-rose-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-900/30 dark:border-emerald-800 dark:text-emerald-200'}`}>{backupMsg}</div>}
               <div className="flex gap-2 mt-2">
                 {admin
                   ? <SoftBtn onClick={() => fileRef.current?.click()} className="flex-1 !h-12"><Icon name="upload" size={17} />Backup Import</SoftBtn>
@@ -352,6 +361,19 @@ export default function App() {
                 ))}
               {db.audit.length > 100 && <p className="text-xs text-slate-400 mt-2">Aakhri 100 tabdeeliyan dikhai hain, kul {db.audit.length} record mein hain (purani se purani 500 tak rakhi jati hain).</p>}
             </Card>
+          </div>
+        </div>
+      )}
+
+      {backupPopup && backupMsg && (
+        <div className="fixed inset-0 z-40 bg-black/50 flex items-center justify-center p-6" onClick={() => setBackupPopup(false)}>
+          <div className="bg-white dark:bg-slate-800 w-full max-w-sm rounded-3xl p-6 text-center shadow-xl" onClick={e => e.stopPropagation()}>
+            <div className={`mx-auto mb-3 w-14 h-14 rounded-full flex items-center justify-center ${backupMsgErr ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-600 dark:text-rose-300' : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-600 dark:text-emerald-300'}`}>
+              <Icon name={backupMsgErr ? 'alertCircle' : 'check'} size={28} />
+            </div>
+            <h3 className="font-extrabold text-lg text-slate-800 dark:text-slate-100">{backupMsgErr ? 'Backup nahi hua' : 'Backup ho gaya'}</h3>
+            <p className="text-slate-600 dark:text-slate-300 font-semibold mt-2 whitespace-pre-line break-words">{backupMsg}</p>
+            <PrimaryBtn className="w-full mt-5" onClick={() => setBackupPopup(false)}>Theek hai</PrimaryBtn>
           </div>
         </div>
       )}

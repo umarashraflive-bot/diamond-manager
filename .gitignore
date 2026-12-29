@@ -1,0 +1,11 @@
+node_modules/
+dist/
+android/app/build/
+android/build/
+android/local.properties
+.env
+*.log
+
+# binary assets replaced by vector drawables for cloud build
+*.png
+android/gradle/wrapper/gradle-wrapper.jar

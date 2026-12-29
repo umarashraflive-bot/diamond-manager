@@ -3,9 +3,9 @@
  * (shop name, rates, theme color, Admin Mode, PIN lock, backup, audit log).
  * Screens are switched by local tab state; there is no router.
  */
-import { useRef, useState, type JSX } from 'react'
-import { useStore } from './lib/store'
-import { fmt, num, today, THEMES } from './lib/utils'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { useStore, validateBackup, PRE_IMPORT_KEY } from './lib/store'
+import { fmt, num, today, THEMES, verifyPin } from './lib/utils'
 import { saveTextFile, shareTextFile } from './lib/files'
 import { Card, Label, NumInput, TextInput, PrimaryBtn, SoftBtn } from './components/ui'
 import { Icon } from './components/icons'
@@ -15,7 +15,7 @@ import Stock from './screens/Stock'
 import Pending from './screens/Pending'
 import Customers from './screens/Customers'
 import Report from './screens/Report'
-import { Customer, DB } from './lib/types'
+import { Customer } from './lib/types'
 
 const NAV: { tab: Tab; icon: JSX.Element; label: string }[] = [
   { tab: 'home', icon: <Icon name="home" size={24} />, label: 'Home' },
@@ -28,7 +28,7 @@ const NAV: { tab: Tab; icon: JSX.Element; label: string }[] = [
 const TITLES: Record<Tab, string> = { home: 'Diamond Manager', sale: 'New Sale', stock: 'Stock', pending: 'Pending Udhaar', customers: 'Customers', report: 'Report' }
 
 export default function App() {
-  const { db, setSettings, importDB, admin, adminLeftSec, unlockAdmin, lockAdmin } = useStore()
+  const { db, setSettings, importDB, admin, adminLeftSec, unlockAdmin, lockAdmin, dataWarning, saveError } = useStore()
   const [tab, setTab] = useState<Tab>('home')
   const [saleCustomer, setSaleCustomer] = useState<Customer | null>(null)
   const [saleKey, setSaleKey] = useState(0)
@@ -44,7 +44,38 @@ export default function App() {
   const [showRates, setShowRates] = useState(false)
   const [showThemes, setShowThemes] = useState(false)
   const [msg, setMsg] = useState('')
+  const [msgErr, setMsgErr] = useState(false)
+  const [backupBusy, setBackupBusy] = useState('')
+  // Wrong-PIN guard: 3 wrong tries lock PIN entry for 30 seconds.
+  const [pinFails, setPinFails] = useState(0)
+  const [pinLockUntil, setPinLockUntil] = useState(0)
+  const [pinNow, setPinNow] = useState(() => Date.now())
   const fileRef = useRef<HTMLInputElement>(null)
+  const showMsg = (text: string, err = false) => { setMsg(text); setMsgErr(err) }
+  const pinLockedSec = Math.max(0, Math.ceil((pinLockUntil - pinNow) / 1000))
+  useEffect(() => {
+    if (pinLockUntil <= Date.now()) return
+    const t = setInterval(() => setPinNow(Date.now()), 500)
+    return () => clearInterval(t)
+  }, [pinLockUntil])
+  const notePinFail = () => {
+    const fails = pinFails + 1
+    if (fails >= 3) { setPinFails(0); setPinNow(Date.now()); setPinLockUntil(Date.now() + 30000) }
+    else setPinFails(fails)
+  }
+  // App background mein 1 minute se zyada rahe to wapas aanay par PIN dobara
+  // maango (share sheet / file picker ke chotay chakkar par lock nahi hota).
+  useEffect(() => {
+    let hiddenAt = 0
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') hiddenAt = Date.now()
+      else if (hiddenAt && Date.now() - hiddenAt > 60000 && db.settings.pin) {
+        setUnlocked(false); lockAdmin(); setPinTry('')
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [db.settings.pin, lockAdmin])
 
   // In the APK (Capacitor) the status bar overlaps the app header, so keep at
   // least 28px top space on native; on web only the safe-area inset applies.
@@ -59,10 +90,17 @@ export default function App() {
           <div className="mb-2 flex justify-center text-accent-600"><span style={{ fontSize: 56, lineHeight: 1 }} aria-hidden="true">💎</span></div>
           <h1 className="text-2xl font-extrabold text-slate-800">Diamond Manager</h1>
           <p className="text-slate-500 mt-1 mb-5">Apna PIN likho</p>
-          <input type="password" inputMode="numeric" value={pinTry} onChange={e => setPinTry(e.target.value)}
-            className="w-full h-16 text-center text-3xl font-extrabold tracking-[0.5em] rounded-2xl bg-slate-50 border-2 border-slate-200 outline-none focus:border-accent-500" placeholder="••••" />
-          <PrimaryBtn className="w-full mt-4" onClick={() => { if (pinTry === db.settings.pin) setUnlocked(true); else setMsg('PIN ghalat hai') }}>Unlock</PrimaryBtn>
-          {msg && <p className="text-rose-600 font-semibold mt-3">{msg}</p>}
+          <input type="password" inputMode="numeric" value={pinTry} disabled={pinLockedSec > 0}
+            onChange={e => setPinTry(e.target.value)}
+            onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLButtonElement)?.click() }}
+            className="w-full h-16 text-center text-3xl font-extrabold tracking-[0.5em] rounded-2xl bg-slate-50 border-2 border-slate-200 outline-none focus:border-accent-500 disabled:opacity-50" placeholder="••••" />
+          <PrimaryBtn className="w-full mt-4" disabled={pinLockedSec > 0} onClick={() => {
+            if (verifyPin(db.settings.pin, pinTry)) { setPinFails(0); setPinTry(''); showMsg(''); setUnlocked(true) }
+            else { notePinFail(); setPinTry(''); showMsg('PIN ghalat hai', true) }
+          }}>{pinLockedSec > 0 ? `Thora wait karo (${pinLockedSec}s)` : 'Unlock'}</PrimaryBtn>
+          {pinLockedSec > 0
+            ? <p className="text-rose-600 font-semibold mt-3">3 dafa PIN ghalat hua, {pinLockedSec} second wait karo.</p>
+            : msg && <p className="text-rose-600 font-semibold mt-3">{msg}</p>}
         </div>
       </div>
     )
@@ -70,27 +108,45 @@ export default function App() {
 
   const goSale = (c: Customer) => { setSaleCustomer(c); setSaleKey(k => k + 1); setTab('sale') }
 
-  const [backupBusy, setBackupBusy] = useState('')
-  const backupFile = () => ({ name: `diamond-manager-backup-${today()}.json`, text: JSON.stringify(db, null, 2) })
+  // Backup file mein PIN kabhi nahi jata; import par maujooda PIN hi rehta hai.
+  const backupFile = () => ({
+    name: `diamond-manager-backup-${today()}.json`,
+    text: JSON.stringify({ ...db, settings: { ...db.settings, pin: '' } }, null, 2),
+  })
   const exportBackup = async () => {
     const f = backupFile()
     setBackupBusy('save')
-    try { setMsg(await saveTextFile(f.name, f.text, 'application/json')) }
-    catch (e) { setMsg(e instanceof Error ? e.message : 'Backup save nahi hua.') }
+    try { showMsg(await saveTextFile(f.name, f.text, 'application/json')) }
+    catch (e) { showMsg(e instanceof Error ? e.message : 'Backup save nahi hua.', true) }
     finally { setBackupBusy('') }
   }
   const shareBackup = async () => {
     const f = backupFile()
     setBackupBusy('share')
-    try { setMsg(await shareTextFile(f.name, f.text, 'application/json', 'Diamond Manager Backup')) }
-    catch (e) { setMsg(e instanceof Error ? e.message : 'Backup share nahi hua.') }
+    try { showMsg(await shareTextFile(f.name, f.text, 'application/json', 'Diamond Manager Backup')) }
+    catch (e) { showMsg(e instanceof Error ? e.message : 'Backup share nahi hua.', true) }
     finally { setBackupBusy('') }
   }
   const importBackup = (f: File) => {
-    f.text().then(t => {
-      try { importDB(JSON.parse(t) as DB); setMsg('Backup restore ho gaya.') }
-      catch { setMsg('File theek nahi hai, ye Diamond Manager backup nahi lagti.') }
-    }).catch(() => setMsg('File parhi nahi gayi, dobara try karo.'))
+    f.text().then(async t => {
+      let parsed: unknown
+      try { parsed = JSON.parse(t) } catch { showMsg('File theek nahi hai, ye Diamond Manager backup nahi lagti.', true); return }
+      const check = validateBackup(parsed)
+      if (!check.ok || !check.db || !check.counts) { showMsg(check.error || 'Backup file theek nahi hai.', true); return }
+      const c = check.counts
+      const sure = window.confirm(
+        `Backup import karne se maujooda record is file se badal jayega.\n\n` +
+        `File mein hai: ${c.customers} customers, ${c.sales} sales, ${c.purchases} stock batches, ${c.payments} payments.\n` +
+        `Abhi app mein hai: ${db.customers.length} customers, ${db.sales.length} sales.\n\n` +
+        `Import se pehle maujooda record ka auto-backup save kar diya jayega. Aage barhoon?`)
+      if (!sure) { showMsg('Import band kar diya, record wesay ka wesa hai.'); return }
+      // Auto-backup of the current record before replacing it: local copy
+      // always, plus a file the user can keep (best effort).
+      try { localStorage.setItem(PRE_IMPORT_KEY, backupFile().text) } catch { /* ignore */ }
+      try { await saveTextFile(`diamond-manager-auto-backup-before-import-${today()}.json`, backupFile().text, 'application/json') } catch { /* local copy still saved */ }
+      if (importDB(check.db)) showMsg(`Backup restore ho gaya: ${c.customers} customers, ${c.sales} sales. Purana record auto-backup mein mehfooz hai.`)
+      else showMsg('Import nahi hua, maujooda record mehfooz hai.', true)
+    }).catch(() => showMsg('File parhi nahi gayi, dobara try karo.', true))
   }
 
   return (
@@ -106,10 +162,17 @@ export default function App() {
             </span>
           )}
           <button onClick={() => setSettings({ dark: !db.settings.dark })} className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-amber-500" aria-label="Dark mode"><Icon name={db.settings.dark ? 'sun' : 'moon'} size={21} /></button>
-          <button onClick={() => { setShopName(db.settings.shopName || 'Diamond Manager'); setRate(String(db.settings.defaultRatePerLakh)); setStockRate(db.settings.defaultStockRatePerLakh ? String(db.settings.defaultStockRatePerLakh) : ''); setShowRates(false); setShowThemes(false); setAdminPin(''); setAdminErr(''); setMsg(''); setShowSettings(true) }} className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-300" aria-label="Settings"><Icon name="gear" size={21} /></button>
+          <button onClick={() => { setShopName(db.settings.shopName || 'Diamond Manager'); setRate(String(db.settings.defaultRatePerLakh)); setStockRate(db.settings.defaultStockRatePerLakh ? String(db.settings.defaultStockRatePerLakh) : ''); setShowRates(false); setShowThemes(false); setAdminPin(''); setAdminErr(''); showMsg(''); setShowSettings(true) }} className="w-11 h-11 rounded-full bg-slate-100 dark:bg-slate-800 flex items-center justify-center text-slate-500 dark:text-slate-300" aria-label="Settings"><Icon name="gear" size={21} /></button>
         </div>
       </header>
 
+      {(dataWarning || saveError) && (
+        <div className="max-w-xl mx-auto px-4 pt-4">
+          <div className="bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-semibold rounded-2xl p-4 flex gap-2">
+            <Icon name="warning" size={20} className="shrink-0 mt-0.5" /><span>{saveError || dataWarning}</span>
+          </div>
+        </div>
+      )}
       <main className="max-w-xl mx-auto px-4 pt-4 pb-28">
         {tab === 'home' && <Home go={setTab} />}
         {tab === 'sale' && <Sale key={saleKey} presetCustomer={saleCustomer} onDone={() => setTab('home')} />}
@@ -139,12 +202,12 @@ export default function App() {
               <h2 className="font-extrabold text-xl flex items-center gap-2"><Icon name="gear" size={22} className="text-slate-400" />Settings</h2>
               <button onClick={() => setShowSettings(false)} aria-label="Band karo" className="w-10 h-10 rounded-full bg-white dark:bg-slate-800 flex items-center justify-center text-slate-500"><Icon name="x" size={18} /></button>
             </div>
-            {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold rounded-2xl p-3">{msg}</div>}
+            {msg && <div className={`border font-semibold rounded-2xl p-3 ${msgErr ? 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-900/30 dark:border-rose-800 dark:text-rose-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-900/30 dark:border-emerald-800 dark:text-emerald-200'}`}>{msg}</div>}
             <Card>
               <Label>Shop Name (receipt card par print hoga)</Label>
               <div className="flex gap-2">
                 <TextInput value={shopName} onChange={e => setShopName(e.target.value)} placeholder="Diamond Manager" className="flex-1" />
-                <PrimaryBtn onClick={() => { const name = shopName.trim() || 'Diamond Manager'; setShopName(name); setSettings({ shopName: name }); setMsg('Shop name save ho gaya: ' + name + ' — receipt card par yehi name print hoga.') }}>Save</PrimaryBtn>
+                <PrimaryBtn onClick={() => { const name = shopName.trim() || 'Diamond Manager'; setShopName(name); setSettings({ shopName: name }); showMsg('Shop name save ho gaya: ' + name + ' — receipt card par yehi name print hoga.') }}>Save</PrimaryBtn>
               </div>
               <p className="text-sm text-slate-500 mt-2">Recharge receipt card ke top par aur neeche Shukriya ke saath yehi name aayega. Khali chhor kar Save karo to wapas "Diamond Manager" ho jayega.</p>
             </Card>
@@ -162,14 +225,14 @@ export default function App() {
                   <Label>Default Sale Rate (Rs per 1 lakh diamonds)</Label>
                   <div className="flex gap-2">
                     <NumInput value={rate} onChange={e => setRate(e.target.value)} className="flex-1" />
-                    <PrimaryBtn onClick={() => { setSettings({ defaultRatePerLakh: num(rate) || 5000 }); setMsg('Sale rate save ho gaya: Rs ' + fmt(num(rate) || 5000) + '/lakh') }}>Save</PrimaryBtn>
+                    <PrimaryBtn onClick={() => { const r = num(rate); if (!(r > 0)) { showMsg('Sale rate 0 se zyada hona chahiye.', true); return } setSettings({ defaultRatePerLakh: r }); showMsg('Sale rate save ho gaya: Rs ' + fmt(r) + '/lakh') }}>Save</PrimaryBtn>
                   </div>
                   <p className="text-sm text-slate-500 mt-2">Har new sale mein ye rate pehle se bhara aayega. Ek sale par rate badalna default ko nahi badalta.</p>
                   <div className="mt-4">
                     <Label>Default Stock Rate (Rs per 1 lakh diamonds)</Label>
                     <div className="flex gap-2">
                       <NumInput value={stockRate} onChange={e => setStockRate(e.target.value)} placeholder="4700" className="flex-1" />
-                      <PrimaryBtn onClick={() => { setSettings({ defaultStockRatePerLakh: num(stockRate) }); setMsg(num(stockRate) ? 'Stock rate save ho gaya: Rs ' + fmt(num(stockRate)) + '/lakh' : 'Stock rate band ho gaya, cost khud likhna hoga.') }}>Save</PrimaryBtn>
+                      <PrimaryBtn onClick={() => { const r = num(stockRate); if (r < 0) { showMsg('Stock rate negative nahi ho sakta.', true); return } setSettings({ defaultStockRatePerLakh: r }); showMsg(r ? 'Stock rate save ho gaya: Rs ' + fmt(r) + '/lakh' : 'Stock rate band ho gaya, cost khud likhna hoga.') }}>Save</PrimaryBtn>
                     </div>
                     <p className="text-sm text-slate-500 mt-2">Stock khareedte waqt diamonds likhte hi total cost is rate se khud bhar jayega. Us purchase par cost badal sakte ho, default nahi badlega. Khali chhor kar Save karo to ye band ho jayega.</p>
                   </div>
@@ -221,7 +284,7 @@ export default function App() {
                 {admin ? ' 5 minute poore honay par ye khud band ho jayega.' : ' PIN likh kar 5 minute ke liye on karo.'}
               </p>
               {admin ? (
-                <button onClick={() => { lockAdmin(); setAdminPin(''); setAdminErr(''); setMsg('Admin Mode band ho gaya, Delete/Edit chhup gaye.') }}
+                <button onClick={() => { lockAdmin(); setAdminPin(''); setAdminErr(''); showMsg('Admin Mode band ho gaya, Delete/Edit chhup gaye.') }}
                   className="w-full h-12 mt-3 rounded-2xl bg-rose-600 active:bg-rose-700 text-white font-bold inline-flex items-center justify-center gap-2">
                   <Icon name="lock" size={17} />Admin Mode Band Karo
                 </button>
@@ -234,11 +297,11 @@ export default function App() {
                       onKeyDown={e => { if (e.key === 'Enter') (e.currentTarget.nextElementSibling as HTMLButtonElement)?.click() }}
                       placeholder={db.settings.pin ? 'PIN likho' : 'Naya 4 digit PIN'} aria-label="Admin PIN"
                       className="flex-1 min-w-0 h-14 px-4 rounded-2xl bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 text-lg font-bold tracking-[0.3em] text-slate-800 dark:text-slate-100 outline-none focus:border-accent-500" />
-                    <PrimaryBtn onClick={() => {
+                    <PrimaryBtn disabled={pinLockedSec > 0} onClick={() => {
                       if (!db.settings.pin && !/^\d{4}$/.test(adminPin.trim())) { setAdminErr('PIN 4 digit ka hona chahiye.'); return }
-                      if (unlockAdmin(adminPin)) { setAdminPin(''); setAdminErr(''); setMsg('Admin Mode on ho gaya, Delete/Edit 5 minute ke liye khul gaye.') }
-                      else setAdminErr('PIN ghalat hai, Admin Mode on nahi hua.')
-                    }}>{db.settings.pin ? 'On Karo' : 'PIN Lagao aur On Karo'}</PrimaryBtn>
+                      if (unlockAdmin(adminPin)) { setPinFails(0); setAdminPin(''); setAdminErr(''); showMsg('Admin Mode on ho gaya, Delete/Edit 5 minute ke liye khul gaye.') }
+                      else { notePinFail(); setAdminErr(pinFails >= 2 ? 'PIN ghalat hai. 30 second wait karo.' : 'PIN ghalat hai, Admin Mode on nahi hua.') }
+                    }}>{pinLockedSec > 0 ? `Wait karo (${pinLockedSec}s)` : db.settings.pin ? 'On Karo' : 'PIN Lagao aur On Karo'}</PrimaryBtn>
                   </div>
                   {adminErr && <p className="text-rose-600 dark:text-rose-400 font-semibold mt-2 flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{adminErr}</p>}
                 </>
@@ -254,11 +317,11 @@ export default function App() {
                     <NumInput type="password" autoComplete="off" value={newPin} onChange={e => setNewPin(e.target.value)} placeholder="4 digit PIN" className="flex-1" />
                     <PrimaryBtn onClick={() => {
                       const p = newPin.trim()
-                      if (!/^\d{4}$/.test(p)) { setMsg('PIN 4 digit ka hona chahiye.'); return }
-                      setSettings({ pin: p }); setNewPin(''); setMsg('PIN lag gaya.')
+                      if (!/^\d{4}$/.test(p)) { showMsg('PIN 4 digit ka hona chahiye.', true); return }
+                      setSettings({ pin: p }); setNewPin(''); showMsg('PIN lag gaya.')
                     }}>{db.settings.pin ? 'Change' : 'Lagao'}</PrimaryBtn>
                   </div>
-                  {db.settings.pin && <button onClick={() => { setSettings({ pin: '' }); lockAdmin(); setMsg('PIN off ho gaya, Admin Mode bhi band ho gaya.') }} className="text-rose-600 font-bold mt-2">PIN band karo</button>}
+                  {db.settings.pin && <button onClick={() => { setSettings({ pin: '' }); lockAdmin(); showMsg('PIN off ho gaya, Admin Mode bhi band ho gaya.') }} className="text-rose-600 font-bold mt-2">PIN band karo</button>}
                 </>
               )}
             </Card>
@@ -280,13 +343,14 @@ export default function App() {
             <Card>
               <h3 className="font-extrabold mb-2 flex items-center gap-2"><Icon name="ledger" size={19} className="text-slate-400" />Audit Log (recent changes)</h3>
               {db.audit.length === 0 ? <p className="text-slate-500">Abhi kuch nahi.</p> :
-                db.audit.slice(0, 30).map(a => (
+                db.audit.slice(0, 100).map(a => (
                   <div key={a.id} className="flex gap-3 py-2 border-b border-slate-100 dark:border-slate-700 last:border-0">
                     <div className="flex-1 min-w-0"><div className="font-bold text-slate-700 dark:text-slate-200">{a.action}</div>
                       <div className="text-sm text-slate-500 truncate">{a.detail}</div></div>
                     <div className="text-xs text-slate-400 whitespace-nowrap">{new Date(a.ts).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</div>
                   </div>
                 ))}
+              {db.audit.length > 100 && <p className="text-xs text-slate-400 mt-2">Aakhri 100 tabdeeliyan dikhai hain, kul {db.audit.length} record mein hain (purani se purani 500 tak rakhi jati hain).</p>}
             </Card>
           </div>
         </div>

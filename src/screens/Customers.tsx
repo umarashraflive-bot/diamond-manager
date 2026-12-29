@@ -4,8 +4,8 @@
  * Edit/Delete actions, sale edit and payment delete only appear in Admin Mode.
  */
 import { useMemo, useState } from 'react'
-import { useStore, customerTag, customerSales, customerPending, customerIds, primaryChametId } from '../lib/store'
-import { fmt, pkr, niceDate, waLink, num } from '../lib/utils'
+import { useStore, customerTag, customerSales, customerPending, customerIds, primaryChametId, chametIdOwner } from '../lib/store'
+import { fmt, pkr, niceDate, waLink, num, cleanChametId, isValidChametId, isValidPhone, isValidDate, isFutureDate } from '../lib/utils'
 import { Card, Label, NumInput, TextInput, SearchInput, PhoneInput, PrimaryBtn, SoftBtn, Empty, TagBadge, confirmDelete, Stat } from '../components/ui'
 import { Icon } from '../components/icons'
 import ReceiptCard from '../components/ReceiptCard'
@@ -25,6 +25,9 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
   const [sf, setSf] = useState({ date: '', diamonds: '', rate: '', amount: '', paid: '', dueDate: '', chametId: '' })
   const [newId, setNewId] = useState('')
   const [idMsg, setIdMsg] = useState('')
+  const [idErr, setIdErr] = useState(false)
+  const [formErr, setFormErr] = useState('')
+  const [editErr, setEditErr] = useState('')
   // For regenerating the receipt card of an older sale.
   const [receipt, setReceipt] = useState<ReceiptData | null>(null)
   const openSaleEdit = (s: Sale) => {
@@ -49,6 +52,17 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
     }
     return next
   })
+
+  /** Shared checks for a new/edited customer; returns an error message or ''. */
+  const customerFormError = (name: string, chametId: string, phone: string, selfId?: string): string => {
+    if (!name.trim()) return 'Naam lazmi hai.'
+    if (!isValidChametId(chametId)) return 'Chamet ID sirf digits mein honi chahiye (4-15 digit).'
+    if (!isValidPhone(phone)) return 'Phone number theek nahi lag raha, dobara check karo.'
+    const owner = chametIdOwner(db, chametId, selfId)
+    if (owner && !window.confirm(`Ye Chamet ID (${cleanChametId(chametId)}) pehle se ${owner.name} ke record mein hai.\n\nPhir bhi aage barhoon?`))
+      return 'Band kar diya — ID doosre customer ki hai.'
+    return ''
+  }
 
   const list = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -88,8 +102,19 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
               <div><Label>Naam</Label><TextInput value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} /></div>
               <div><Label>Phone (WhatsApp)</Label><PhoneInput value={form.phone} onChange={v => setForm({ ...form, phone: v })} /></div>
               <p className="text-sm text-slate-500">Chamet IDs neeche wale "Chamet IDs" hisse se add/delete hoti hain.</p>
-              <PrimaryBtn className="w-full" onClick={() => { updateCustomer(selected.id, form.name.trim(), form.phone.trim()); setEditing(false) }}>Save</PrimaryBtn>
-              <button onClick={() => { if (confirmDelete(selected.name)) { deleteCustomer(selected.id); setSelectedId(null) } }} className="w-full h-11 rounded-xl text-rose-600 font-bold">Delete Customer</button>
+              {editErr && <p className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{editErr}</p>}
+              <PrimaryBtn className="w-full" onClick={() => {
+                const e = customerFormError(form.name, '', form.phone, selected.id)
+                if (e) { setEditErr(e); return }
+                setEditErr(''); updateCustomer(selected.id, form.name.trim(), form.phone.trim()); setEditing(false)
+              }}>Save</PrimaryBtn>
+              <button onClick={() => {
+                if (sales.length > 0 || payments.length > 0) {
+                  setEditErr(`Ye customer delete nahi ho sakta — is ki ${sales.length} sales aur ${payments.length} payments record mein hain. Pehle woh sales Admin Mode mein delete karo, phir customer delete hoga.`)
+                  return
+                }
+                if (confirmDelete(selected.name) && deleteCustomer(selected.id)) setSelectedId(null)
+              }} className="w-full h-11 rounded-xl text-rose-600 font-bold">Delete Customer</button>
             </div>
           )}
         </Card>
@@ -117,13 +142,17 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
           <div className="flex gap-2 mt-3">
             <NumInput value={newId} onChange={e => setNewId(e.target.value)} placeholder="Nayi Chamet ID likho" aria-label="Nayi Chamet ID" className="flex-1 min-w-0" />
             <button disabled={!newId.trim()} onClick={() => {
-              const v = newId.trim()
-              if (customerIds(selected).includes(v)) { setIdMsg('Ye ID pehle se save hai.') }
-              else { addCustomerId(selected.id, v); setIdMsg(`ID ${v} save ho gayi.`) }
-              setNewId(''); setTimeout(() => setIdMsg(''), 2500)
+              const v = cleanChametId(newId)
+              const show = (m: string, err = false) => { setIdMsg(m); setIdErr(err); setTimeout(() => setIdMsg(''), 3500) }
+              if (!isValidChametId(newId)) { show('Chamet ID sirf digits mein honi chahiye (4-15 digit).', true); return }
+              if (customerIds(selected).includes(v)) { show('Ye ID pehle se save hai.', true); return }
+              const owner = chametIdOwner(db, v, selected.id)
+              if (owner && !window.confirm(`Ye Chamet ID (${v}) pehle se ${owner.name} ke record mein hai.\n\nPhir bhi ${selected.name} ke record mein add karoon?`)) return
+              addCustomerId(selected.id, v); show(`ID ${v} save ho gayi.`)
+              setNewId('')
             }} className="h-14 px-5 shrink-0 rounded-2xl bg-accent-600 disabled:opacity-40 text-white font-bold">Add</button>
           </div>
-          {idMsg && <p className="text-sm font-semibold text-emerald-600 dark:text-emerald-400 mt-2">{idMsg}</p>}
+          {idMsg && <p className={`text-sm font-semibold mt-2 ${idErr ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{idMsg}</p>}
           {!admin && customerIds(selected).length > 0 && <p className="text-xs text-slate-400 mt-2">ID delete karna Admin Mode mein hota hai (Settings se on karo).</p>}
         </Card>
         <Card>
@@ -134,12 +163,13 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
                 <div className="flex items-center gap-3">
                   <div className="flex-1 min-w-0">
                     <div className="font-bold text-slate-800 dark:text-slate-100">{fmt(s.diamonds)} diamonds · {pkr(s.amountPkr)}</div>
-                    <div className="text-sm text-slate-500">{niceDate(s.date)} · Rate {pkr(s.ratePerLakh)}/lakh · Profit {pkr(s.amountPkr - s.fifoCost)}{s.dueDate && s.paidPkr < s.amountPkr ? ` · Wapsi ${niceDate(s.dueDate)}` : ''}</div>
+                    <div className="text-sm text-slate-500">{niceDate(s.date)} · Rate {pkr(s.ratePerLakh)}/lakh · Profit {pkr(s.amountPkr - s.fifoCost)}{s.costWarning ? ' (cost nahi mila — is date se pehle stock nahi tha)' : ''}{s.dueDate && s.paidPkr < s.amountPkr ? ` · Wapsi ${niceDate(s.dueDate)}` : ''}</div>
                     {(s.chametId || primaryChametId(selected)) && <div className="text-sm text-slate-500">Chamet ID: <span className="font-semibold text-slate-600 dark:text-slate-300">{s.chametId || primaryChametId(selected)}</span>{!s.chametId ? ' (default)' : ''}</div>}
                   </div>
                   <div className="text-right shrink-0">
                     <div className={`font-bold text-sm ${s.paidPkr >= s.amountPkr ? 'text-emerald-600' : 'text-rose-600'}`}>{s.paidPkr >= s.amountPkr ? <span className="inline-flex items-center gap-1">Paid<Icon name="check" size={13} /></span> : `Udhaar ${pkr(s.amountPkr - s.paidPkr)}`}</div>
                     <button onClick={() => setReceipt({
+                      saleId: s.id,
                       shopName: db.settings.shopName,
                       customerName: selected.name,
                       chametId: s.chametId || primaryChametId(selected),
@@ -205,14 +235,26 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
                     {num(sf.paid) < num(sf.amount) && (
                       <div className="text-sm font-semibold text-rose-600 dark:text-rose-400">Udhaar baqi: {pkr(Math.max(0, num(sf.amount) - num(sf.paid)))}{sf.dueDate ? ` · Wapsi ${niceDate(sf.dueDate)}` : ''}</div>
                     )}
+                    {editErr && <p className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{editErr}</p>}
                     <p className="text-sm text-slate-500">Save karne par stock, FIFO profit aur udhaar khud recalculate ho jayega.</p>
                     <div className="flex gap-2">
-                      <PrimaryBtn className="flex-1" disabled={!num(sf.diamonds) || !num(sf.amount) || !sf.date}
+                      <PrimaryBtn className="flex-1"
                         onClick={() => {
+                          const fail = (m: string) => setEditErr(m)
+                          if (!Number.isInteger(num(sf.diamonds)) || num(sf.diamonds) <= 0) return fail('Diamonds poora number aur 0 se zyada hona chahiye.')
+                          if (!(num(sf.amount) > 0)) return fail('Amount 0 se zyada hona chahiye.')
+                          if (!(num(sf.rate) > 0)) return fail('Rate 0 se zyada hona chahiye.')
+                          if (!isValidDate(sf.date)) return fail('Date lazmi hai.')
+                          if (isFutureDate(sf.date)) return fail('Sale ki date aaj se aage ki hai, date theek karo.')
+                          if (num(sf.paid) < 0 || num(sf.paid) > num(sf.amount)) return fail('Received amount 0 aur total amount ke darmiyan hona chahiye.')
+                          if (!isValidChametId(sf.chametId)) return fail('Chamet ID sirf digits mein honi chahiye (4-15 digit).')
+                          const owner = chametIdOwner(db, sf.chametId, selected.id)
+                          if (owner && !window.confirm(`Ye Chamet ID (${cleanChametId(sf.chametId)}) ${owner.name} ke record mein bhi hai.\n\nPhir bhi save karoon?`)) return
+                          setEditErr('')
                           updateSale(s.id, {
                             date: sf.date, diamonds: num(sf.diamonds), ratePerLakh: num(sf.rate),
                             amountPkr: num(sf.amount), paidPkr: num(sf.paid),
-                            dueDate: sf.dueDate || undefined, chametId: sf.chametId.trim() || undefined,
+                            dueDate: sf.dueDate || undefined, chametId: cleanChametId(sf.chametId) || undefined,
                           })
                           setEditSaleId(null)
                         }}>Save Karo</PrimaryBtn>
@@ -254,7 +296,14 @@ export default function Customers({ onSale }: { onSale: (c: Customer) => void })
             <div><Label>Naam *</Label><TextInput value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Customer ka naam" /></div>
             <div><Label>Chamet ID</Label><NumInput value={form.chametId} onChange={e => setForm({ ...form, chametId: e.target.value })} placeholder="e.g. 12345678" /></div>
             <div><Label>Phone (WhatsApp)</Label><PhoneInput value={form.phone} onChange={v => setForm({ ...form, phone: v })} /></div>
-            <PrimaryBtn className="w-full" disabled={!form.name.trim()} onClick={() => { addCustomer(form.name.trim(), form.chametId.trim(), form.phone.trim()); setForm({ name: '', chametId: '', phone: '' }); setShowAdd(false) }}>Customer Banao</PrimaryBtn>
+            {formErr && <p className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{formErr}</p>}
+            <PrimaryBtn className="w-full" disabled={!form.name.trim()} onClick={() => {
+              const e = customerFormError(form.name, form.chametId, form.phone)
+              if (e) { setFormErr(e); return }
+              setFormErr('')
+              addCustomer(form.name.trim(), cleanChametId(form.chametId), form.phone.trim())
+              setForm({ name: '', chametId: '', phone: '' }); setShowAdd(false)
+            }}>Customer Banao</PrimaryBtn>
           </div>
         </Card>
       )}

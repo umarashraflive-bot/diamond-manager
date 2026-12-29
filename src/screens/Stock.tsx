@@ -5,7 +5,7 @@
  */
 import { useState } from 'react'
 import { useStore, batchRemaining, stockLeft } from '../lib/store'
-import { fmt, pkr, today, num, niceDate } from '../lib/utils'
+import { fmt, pkr, today, num, niceDate, isValidDate, isFutureDate } from '../lib/utils'
 import { Card, Label, NumInput, TextInput, PrimaryBtn, Empty, confirmDelete } from '../components/ui'
 import { Icon } from '../components/icons'
 
@@ -18,6 +18,7 @@ export default function Stock() {
   const [costTouched, setCostTouched] = useState(false)
   const [note, setNote] = useState('')
   const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
   const stockRate = db.settings.defaultStockRatePerLakh || 0
   const onDiamonds = (v: string) => {
     setDiamonds(v)
@@ -33,7 +34,11 @@ export default function Stock() {
   const batches = [...db.purchases].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt)
 
   const save = () => {
-    if (!dNum || !cNum) return
+    if (!Number.isInteger(dNum) || dNum <= 0) { setErr('Diamonds poora number aur 0 se zyada hona chahiye.'); return }
+    if (!(cNum > 0)) { setErr('Total cost 0 se zyada hona chahiye.'); return }
+    if (!isValidDate(date)) { setErr('Date lazmi hai.'); return }
+    if (isFutureDate(date)) { setErr('Stock ki date aaj se aage ki hai, date theek karo.'); return }
+    setErr('')
     addPurchase(date, dNum, cNum, note.trim())
     setMsg(`Stock add ho gaya: ${fmt(dNum)} diamonds, ${pkr(cNum)}`)
     setDiamonds(''); setCost(''); setCostTouched(false); setNote('')
@@ -56,9 +61,22 @@ export default function Stock() {
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Diamonds</Label><NumInput value={diamonds} onChange={e => onDiamonds(e.target.value)} placeholder="1000000" /></div>
-            <div><Label>Total Cost (Rs)</Label><NumInput value={cost} onChange={e => { setCost(e.target.value); setCostTouched(true) }} placeholder="47000" /></div>
+            <div><Label>Total Cost (Rs)</Label><NumInput value={cost} onChange={e => {
+                const v = e.target.value
+                if (!v.trim()) { // cost khali karte hi auto-calc wapas on
+                  setCostTouched(false)
+                  setCost(stockRate > 0 && dNum ? String(Math.round(dNum * stockRate / 100000)) : '')
+                } else { setCost(v); setCostTouched(true) }
+              }} placeholder="47000" /></div>
           </div>
           {stockRate > 0 && !costTouched && <p className="text-sm text-slate-500 flex items-center gap-1.5"><Icon name="money" size={15} className="text-accent-600 dark:text-accent-300" />Cost default stock rate {pkr(stockRate)}/lakh se khud bharega, chaho to badal lo.</p>}
+          {stockRate > 0 && costTouched && (
+            <button onClick={() => { setCostTouched(false); setCost(dNum ? String(Math.round(dNum * stockRate / 100000)) : '') }}
+              className="text-sm font-bold text-accent-700 dark:text-accent-300 inline-flex items-center gap-1.5">
+              <Icon name="repeat" size={14} />Auto rate lagao ({pkr(stockRate)}/lakh)
+            </button>
+          )}
+          {err && <p className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{err}</p>}
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Date</Label>
               <input type="date" value={date} onChange={e => setDate(e.target.value)}
@@ -66,7 +84,7 @@ export default function Stock() {
             <div><Label>Note (optional)</Label><TextInput value={note} onChange={e => setNote(e.target.value)} placeholder="Seller naam…" /></div>
           </div>
           {perLakh > 0 && <p className="font-semibold text-accent-700 dark:text-accent-300">Cost: {pkr(perLakh)} per lakh · Sale rate {pkr(db.settings.defaultRatePerLakh)} · Margin {pkr(db.settings.defaultRatePerLakh - perLakh)}/lakh</p>}
-          <PrimaryBtn onClick={save} disabled={!dNum || !cNum} className="w-full">Stock Save Karo</PrimaryBtn>
+          <PrimaryBtn onClick={save} className="w-full">Stock Save Karo</PrimaryBtn>
         </div>
       </Card>
 

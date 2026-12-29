@@ -10,6 +10,8 @@ import { Share } from '@capacitor/share'
 import { fmt, pkr, niceDate } from './utils'
 
 export interface ReceiptData {
+  /** Sale id, used to make the saved file name unique. */
+  saleId?: string
   /** Shop name printed at the top and with the thank-you line. Falls back to "Diamond Manager". */
   shopName?: string
   customerName: string
@@ -45,11 +47,20 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 function fitFont(ctx: CanvasRenderingContext2D, text: string, weight: number, size: number, maxWidth: number): number {
   let s = size
   ctx.font = `${weight} ${s}px ${FONT}`
-  while (ctx.measureText(text).width > maxWidth && s > 24) {
+  while (ctx.measureText(text).width > maxWidth && s > 18) {
     s -= 4
     ctx.font = `${weight} ${s}px ${FONT}`
   }
   return s
+}
+
+/** Fit text into a width: shrink the font, then truncate with … if still too long. */
+function fitText(ctx: CanvasRenderingContext2D, text: string, weight: number, size: number, maxWidth: number): string {
+  fitFont(ctx, text, weight, size, maxWidth)
+  if (ctx.measureText(text).width <= maxWidth) return text
+  let t = text
+  while (t.length > 1 && ctx.measureText(t + '…').width > maxWidth) t = t.slice(0, -1)
+  return t + '…'
 }
 
 export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
@@ -119,17 +130,17 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   ctx.textBaseline = 'middle'
   // Shop name bold and centered, grouped with the 💎.
   ctx.fillStyle = '#ffffff'
-  fitFont(ctx, shop, 900, 76, W - M * 2 - PAD * 2 - 110)
-  const shopW = ctx.measureText(shop).width
+  const shopText = fitText(ctx, shop, 900, 76, W - M * 2 - PAD * 2 - 110)
+  const shopW = ctx.measureText(shopText).width
   ctx.font = `72px ${FONT}`
   const gemW = ctx.measureText('💎').width
   const gap = 18
   const startX = (W - (gemW + gap + shopW)) / 2
   ctx.textAlign = 'left'
   ctx.fillText('💎', startX, M + 102)
-  fitFont(ctx, shop, 900, 76, W - M * 2 - PAD * 2 - 110)
+  fitFont(ctx, shopText, 900, 76, W - M * 2 - PAD * 2 - 110)
   ctx.fillStyle = '#ffffff'
-  ctx.fillText(shop, startX + gemW + gap, M + 96)
+  ctx.fillText(shopText, startX + gemW + gap, M + 96)
   ctx.textAlign = 'center'
   ctx.font = `600 36px ${FONT}`
   ctx.fillStyle = 'rgba(255,255,255,0.85)'
@@ -144,10 +155,11 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
     ctx.font = `600 32px ${FONT}`
     ctx.fillStyle = '#94a3b8'
     ctx.fillText(label.toUpperCase(), left, y + rowH / 2)
+    const labelW = ctx.measureText(label.toUpperCase()).width
     ctx.textAlign = 'right'
-    fitFont(ctx, value, bold ? 800 : 700, 46, right - left - 330)
+    const shown = fitText(ctx, value, bold ? 800 : 700, 46, right - left - labelW - 48)
     ctx.fillStyle = color
-    ctx.fillText(value, right, y + rowH / 2)
+    ctx.fillText(shown, right, y + rowH / 2)
     y += rowH
   }
   const dashed = () => {
@@ -190,9 +202,9 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   ctx.font = `700 40px ${FONT}`
   ctx.fillStyle = '#334155'
   ctx.fillText('Shukriya! 💎', W / 2, y + 78)
-  fitFont(ctx, `— ${shop}`, 700, 34, right - left - 40)
+  const footerName = fitText(ctx, `— ${shop}`, 700, 34, right - left - 40)
   ctx.fillStyle = a700
-  ctx.fillText(`— ${shop}`, W / 2, y + 132)
+  ctx.fillText(footerName, W / 2, y + 132)
 
   // Stamp: green PAID when fully paid, red PENDING Rs X when udhaar remains.
   const stampText = isPaid ? '✓ PAID' : `PENDING ${pkr(pending)}`
@@ -200,7 +212,7 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   ctx.save()
   ctx.translate(W - M - 268, H - M - 118)
   ctx.rotate(-0.2)
-  ctx.font = `800 46px ${FONT}`
+  fitFont(ctx, stampText, 800, 46, W - M * 2 - PAD * 2 - 68)
   const tw = ctx.measureText(stampText).width
   roundRect(ctx, -tw / 2 - 34, -46, tw + 68, 92, 20)
   ctx.fillStyle = 'rgba(255,255,255,0.82)'
@@ -217,8 +229,13 @@ export function drawReceipt(d: ReceiptData): HTMLCanvasElement {
   return canvas
 }
 
-export const receiptFileName = (d: ReceiptData) =>
-  `diamond-receipt-${d.customerName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'customer'}-${d.date}.png`
+export const receiptFileName = (d: ReceiptData) => {
+  const now = new Date()
+  const time = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join('')
+  const name = d.customerName.replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '') || 'customer'
+  const tail = d.saleId ? '-' + d.saleId.slice(-4) : ''
+  return `diamond-receipt-${name}-${d.date}-${time}${tail}.png`
+}
 
 function canvasBlob(canvas: HTMLCanvasElement): Promise<Blob> {
   return new Promise((resolve, reject) =>

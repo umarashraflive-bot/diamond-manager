@@ -16,17 +16,17 @@ export default function Home({ go }: { go: (t: Tab) => void }) {
   const todaySales = db.sales.filter(s => s.date === t)
   const todayAmt = todaySales.reduce((a, s) => a + s.amountPkr, 0)
   const todayProfit = todaySales.reduce((a, s) => a + (s.amountPkr - s.fifoCost), 0)
-  const monthSales = db.sales.filter(s => s.date >= ms)
+  const monthSales = db.sales.filter(s => s.date >= ms && s.date <= t)
   const monthGross = monthSales.reduce((a, s) => a + (s.amountPkr - s.fifoCost), 0)
-  const monthExp = db.expenses.filter(e => e.date >= ms).reduce((a, e) => a + e.amountPkr, 0)
+  const monthExp = db.expenses.filter(e => e.date >= ms && e.date <= t).reduce((a, e) => a + e.amountPkr, 0)
   const pendingTotal = db.customers.reduce((a, c) => a + customerPending(db, c.id), 0)
   const pendingCount = db.customers.filter(c => customerPending(db, c.id) > 0).length
-  const recent = [...db.sales].sort((a, b) => b.createdAt - a.createdAt).slice(0, 8)
+  const recent = [...db.sales].sort((a, b) => b.date.localeCompare(a.date) || b.createdAt - a.createdAt).slice(0, 8)
   const custName = (id: string) => db.customers.find(c => c.id === id)?.name || 'Customer'
 
   return (
     <div className="space-y-4">
-      {stock < 100000 && (
+      {db.purchases.length > 0 && stock < 100000 && (
         <div className="bg-amber-50 dark:bg-amber-900/30 border border-amber-200 dark:border-amber-800 rounded-3xl p-4 flex items-center gap-3">
           <span className="text-amber-500"><Icon name="warning" size={26} /></span>
           <div className="flex-1">

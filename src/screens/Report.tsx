@@ -5,7 +5,7 @@
  */
 import { useMemo, useState } from 'react'
 import { useStore, primaryChametId } from '../lib/store'
-import { fmt, pkr, today, daysAgo, monthStart, niceDate, num } from '../lib/utils'
+import { fmt, pkr, today, daysAgo, monthStart, niceDate, num, csvCell, isValidDate, isFutureDate } from '../lib/utils'
 import { saveTextFile } from '../lib/files'
 import { Card, Label, NumInput, TextInput, PrimaryBtn, Empty, Stat, confirmDelete } from '../components/ui'
 import { Icon } from '../components/icons'
@@ -68,14 +68,17 @@ export default function Report() {
   }, [sales])
 
   const [csvMsg, setCsvMsg] = useState('')
+  const [expErr, setExpErr] = useState('')
+  const rangeBad = range === 'custom' && (!isValidDate(from) || !isValidDate(to) || from > to)
   const exportCsv = async () => {
     const rows = [['Date', 'Customer', 'Chamet ID', 'Diamonds', 'Rate/Lakh', 'Amount PKR', 'Paid PKR', 'Udhaar PKR', 'FIFO Cost PKR', 'Profit PKR']]
     for (const s of [...sales].sort((a, b) => a.date.localeCompare(b.date))) {
       const c = db.customers.find(x => x.id === s.customerId)
       rows.push([s.date, c?.name || '', s.chametId || (c ? primaryChametId(c) : ''), String(s.diamonds), String(s.ratePerLakh), String(Math.round(s.amountPkr)), String(Math.round(s.paidPkr)), String(Math.round(s.amountPkr - s.paidPkr)), String(Math.round(s.fifoCost)), String(Math.round(s.amountPkr - s.fifoCost))])
     }
+    const fileName = range === 'all' ? 'diamond-sales-all.csv' : `diamond-sales-${start}-to-${end}.csv`
     try {
-      setCsvMsg(await saveTextFile(`diamond-sales-${start}-to-${end}.csv`, rows.map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'))
+      setCsvMsg(await saveTextFile(fileName, rows.map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv'))
     } catch (e) { setCsvMsg(e instanceof Error ? e.message : 'CSV save nahi hua.') }
   }
 
@@ -87,6 +90,11 @@ export default function Report() {
             className={`h-11 px-4 rounded-full font-bold whitespace-nowrap ${range === v ? 'bg-accent-600 text-white' : 'bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}>{label}</button>
         ))}
       </div>
+      {range === 'custom' && rangeBad && (
+        <div className="bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-semibold rounded-2xl p-4">
+          Date theek karo — From wali date To se pehle honi chahiye, dono lazmi hain.
+        </div>
+      )}
       {range === 'custom' && (
         <div className="grid grid-cols-2 gap-3">
           <div><Label>From</Label><input type="date" value={from} onChange={e => setFrom(e.target.value)} className="w-full h-14 px-3 rounded-2xl bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-200" /></div>
@@ -101,7 +109,7 @@ export default function Report() {
         <Stat label="Net Profit" value={pkr(net)} sub={`Expenses ${pkr(expTotal)}`} accent="text-emerald-600 dark:text-emerald-400" />
       </div>
 
-      <button onClick={exportCsv} className="w-full h-14 rounded-2xl bg-accent-600 text-white font-bold text-lg flex items-center justify-center gap-2"><Icon name="download" size={20} />Excel / CSV Download</button>
+      <button onClick={exportCsv} disabled={rangeBad} className="w-full h-14 rounded-2xl bg-accent-600 disabled:opacity-40 text-white font-bold text-lg flex items-center justify-center gap-2"><Icon name="download" size={20} />Excel / CSV Download</button>
       {csvMsg && <p className="text-sm font-semibold text-slate-600 dark:text-slate-300 text-center">{csvMsg}</p>}
 
       <Card>
@@ -146,7 +154,14 @@ export default function Report() {
             <div><Label>Date</Label><input type="date" value={expDate} onChange={e => setExpDate(e.target.value)} className="w-full h-14 px-3 rounded-2xl bg-slate-50 dark:bg-slate-900 border-2 border-slate-200 dark:border-slate-700 font-semibold text-slate-700 dark:text-slate-200" /></div>
           </div>
           <div><Label>Note</Label><TextInput value={expNote} onChange={e => setExpNote(e.target.value)} placeholder="e.g. transfer fee, internet…" /></div>
-          <PrimaryBtn className="w-full" disabled={!num(expAmt)} onClick={() => { addExpense(expDate, num(expAmt), expNote.trim()); setExpAmt(''); setExpNote('') }}>Expense Save</PrimaryBtn>
+          {expErr && <p className="text-rose-600 dark:text-rose-400 font-semibold flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{expErr}</p>}
+          <PrimaryBtn className="w-full" onClick={() => {
+            if (!(num(expAmt) > 0)) { setExpErr('Expense amount 0 se zyada hona chahiye.'); return }
+            if (!isValidDate(expDate)) { setExpErr('Expense ki date lazmi hai.'); return }
+            if (isFutureDate(expDate)) { setExpErr('Expense ki date aaj se aage ki hai, date theek karo.'); return }
+            setExpErr('')
+            addExpense(expDate, num(expAmt), expNote.trim()); setExpAmt(''); setExpNote('')
+          }}>Expense Save</PrimaryBtn>
         </div>
         {expenses.length > 0 && <div className="mt-4">
           {[...expenses].sort((a, b) => b.date.localeCompare(a.date)).map(e => (

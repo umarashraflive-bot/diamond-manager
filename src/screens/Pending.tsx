@@ -15,6 +15,7 @@ export default function Pending() {
   const [openId, setOpenId] = useState<string | null>(null)
   const [amount, setAmount] = useState('')
   const [msg, setMsg] = useState('')
+  const [msgErr, setMsgErr] = useState(false)
 
   const rows = db.customers.map(c => {
     const unpaid = db.sales.filter(s => s.customerId === c.id && s.amountPkr > s.paidPkr)
@@ -38,10 +39,13 @@ export default function Pending() {
   const total = rows.reduce((a, r) => a + r.due, 0)
 
   const pay = (cid: string, due: number) => {
-    const amt = Math.min(num(amount) || due, due)
-    if (!amt) return
-    recordPayment(cid, amt, today())
-    setMsg(`${pkr(amt)} mil gaye, udhaar update ho gaya.`)
+    const amt = num(amount)
+    const fail = (m: string) => { setMsg(m); setMsgErr(true); setTimeout(() => setMsg(''), 4000) }
+    if (!(amt > 0)) return fail('Amount likho — khali ya 0 par payment save nahi hogi.')
+    if (amt > due) return fail(`Udhaar sirf ${pkr(due)} hai, is se zyada amount save nahi hoga. Full wala button dabao.`)
+    const applied = recordPayment(cid, amt, today())
+    if (applied <= 0) return fail('Payment save nahi hui, dobara try karo.')
+    setMsg(`${pkr(applied)} mil gaye, udhaar update ho gaya.`); setMsgErr(false)
     setAmount(''); setOpenId(null)
     setTimeout(() => setMsg(''), 2500)
   }
@@ -53,7 +57,7 @@ export default function Pending() {
         <div className="text-4xl font-extrabold mt-1">{pkr(total)}</div>
         <div className="text-rose-50 mt-1">{rows.length} customers ke paise baqi hain</div>
       </div>
-      {msg && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold rounded-2xl p-4">{msg}</div>}
+      {msg && <div className={`border font-semibold rounded-2xl p-4 ${msgErr ? 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-900/30 dark:border-rose-800 dark:text-rose-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`}>{msg}</div>}
 
       {rows.length === 0 ? <Card><Empty icon={<Icon name="checkCircle" size={48} />} title="Saara udhaar clear!" sub="Kisi customer ke paise baqi nahi." /></Card> :
         rows.map(({ c, due, unpaid, ids, oldestDate, dueDate, paidSoFar }) => {
@@ -88,7 +92,8 @@ export default function Pending() {
               </div>
               <div className="mt-3 space-y-1.5 text-sm text-slate-600 dark:text-slate-300">
                 {oldestDate && <div className="flex items-center gap-1.5"><Icon name="receipt" size={15} className="text-slate-400" />Udhaar {niceDate(oldestDate)} ki sale se hai{unpaid.length > 1 ? ` (${unpaid.length} sales ka baqi hai)` : ''}</div>}
-                {paidSoFar > 0 && <div className="flex items-center gap-1.5"><Icon name="banknote" size={15} className="text-emerald-600" />{pkr(paidSoFar)} pay ho chuka hai{lastPayment ? ` · aakhri payment ${niceDate(lastPayment.date)} ko ${pkr(lastPayment.amountPkr)}` : ''}</div>}
+                {paidSoFar > 0 && <div className="flex items-center gap-1.5"><Icon name="banknote" size={15} className="text-emerald-600" />In baqi sales par ab tak {pkr(paidSoFar)} pay ho chuka hai</div>}
+                {lastPayment && <div className="flex items-center gap-1.5"><Icon name="check" size={15} className="text-emerald-600" />Aakhri payment (saari sales mila kar): {niceDate(lastPayment.date)} ko {pkr(lastPayment.amountPkr)}</div>}
               </div>
               {dueBadge && <div className={`mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-sm font-bold ${dueBadge.cls}`}><Icon name={dueBadge.icon} size={15} />{dueBadge.text}</div>}
               <div className="flex gap-2 mt-3">

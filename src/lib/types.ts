@@ -21,6 +21,8 @@ export interface Sale {
   dueDate?: string
   /** Which Chamet ID this sale recharged. Missing on older sales. */
   chametId?: string
+  /** True when no stock batch existed on/before the sale date, so FIFO cost is unknown (0). */
+  costWarning?: boolean
 }
 export interface PaymentAlloc { saleId: string; amount: number }
 export interface Payment { id: string; customerId: string; amountPkr: number; date: string; allocations: PaymentAlloc[]; createdAt: number }

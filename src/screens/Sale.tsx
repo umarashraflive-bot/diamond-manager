@@ -6,8 +6,8 @@
  * optional due date for udhaar. After saving, the receipt card preview opens.
  */
 import { useMemo, useState } from 'react'
-import { useStore, stockLeft, customerTag, customerSales, customerPending, customerIds, primaryChametId } from '../lib/store'
-import { fmt, pkr, today, num, addDays, PACKAGES } from '../lib/utils'
+import { useStore, stockLeft, customerTag, customerSales, customerPending, customerIds, primaryChametId, chametIdOwner } from '../lib/store'
+import { fmt, pkr, today, num, addDays, PACKAGES, cleanChametId, isValidChametId, isValidPhone, isValidDate, isFutureDate } from '../lib/utils'
 import { Card, Label, NumInput, TextInput, SearchInput, PhoneInput, PrimaryBtn, SoftBtn, TagBadge } from '../components/ui'
 import { Icon, type IconName } from '../components/icons'
 import ReceiptCard from '../components/ReceiptCard'
@@ -32,15 +32,17 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
   const [received, setReceived] = useState('')
   const [dueDate, setDueDate] = useState(addDays(today(), 7))
   const [saved, setSaved] = useState('')
+  const [err, setErr] = useState('')
   // Receipt card preview shown after a sale is saved (to send the customer).
   const [receipt, setReceipt] = useState<ReceiptData | null>(null)
 
   const stock = stockLeft(db)
-  const results = useMemo(() => {
+  const allResults = useMemo(() => {
     const q = query.trim().toLowerCase()
-    if (!q) return db.customers.slice(0, 6)
-    return db.customers.filter(c => c.name.toLowerCase().includes(q) || customerIds(c).some(id => id.includes(q)) || c.phone.includes(q)).slice(0, 8)
+    if (!q) return db.customers
+    return db.customers.filter(c => c.name.toLowerCase().includes(q) || customerIds(c).some(id => id.includes(q)) || c.phone.includes(q))
   }, [query, db.customers])
+  const results = allResults.slice(0, 20)
 
   const dNum = num(diamonds), rNum = num(rate), aNum = num(amount)
   const lastSale = customer ? customerSales(db, customer.id)[0] : undefined
@@ -48,7 +50,7 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
   // Fresh customer record (so a newly saved ID shows up here too).
   const liveCustomer = customer ? db.customers.find(c => c.id === customer.id) || customer : null
   const savedIds = liveCustomer ? customerIds(liveCustomer) : []
-  const typedId = saleChametId.trim()
+  const typedId = cleanChametId(saleChametId)
   const isSavedId = !!typedId && savedIds.includes(typedId)
   const isNewId = !!typedId && !isSavedId
   const pickCustomer = (c: Customer | null) => {
@@ -78,19 +80,47 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
     setAmount(String(lastSale.amountPkr))
     // Also select the previous sale's ID (default if that sale had none).
     setSaleChametId(lastSale.chametId || (liveCustomer ? primaryChametId(liveCustomer) : ''))
+    // And its payment status, so a repeat udhaar sale stays udhaar.
+    if (lastSale.paidPkr >= lastSale.amountPkr) { setPay('full'); setReceived('') }
+    else if (lastSale.paidPkr <= 0) { setPay('unpaid'); setReceived(''); setDueDate(addDays(today(), 7)) }
+    else { setPay('partial'); setReceived(String(Math.round(lastSale.paidPkr))); setDueDate(addDays(today(), 7)) }
   }
   const createCustomer = () => {
     if (!nc.name.trim()) return
-    const c = addCustomer(nc.name.trim(), nc.chametId.trim(), nc.phone.trim())
+    const id = cleanChametId(nc.chametId)
+    if (!isValidChametId(nc.chametId)) { setErr('Chamet ID sirf digits mein honi chahiye (4-15 digit).'); return }
+    if (!isValidPhone(nc.phone)) { setErr('Phone number theek nahi lag raha, dobara check karo.'); return }
+    const owner = chametIdOwner(db, id)
+    if (owner && !window.confirm(`Ye Chamet ID (${id}) pehle se ${owner.name} ke record mein hai.\n\nPhir bhi naya customer banaoon?`)) return
+    setErr('')
+    const c = addCustomer(nc.name.trim(), id, nc.phone.trim())
     pickCustomer(c); setShowNew(false); setNc({ name: '', chametId: '', phone: '' })
   }
   const save = () => {
-    if (!customer || !dNum || !aNum) return
-    const paid = pay === 'full' ? aNum : pay === 'unpaid' ? 0 : Math.min(num(received), aNum)
+    if (!customer) return
+    const fail = (m: string) => setErr(m)
+    if (!Number.isInteger(dNum) || dNum <= 0) return fail('Diamonds poora number aur 0 se zyada hona chahiye.')
+    if (!(aNum > 0)) return fail('Amount 0 se zyada hona chahiye.')
+    if (!(rNum > 0)) return fail('Rate 0 se zyada hona chahiye.')
+    if (!isValidDate(date)) return fail('Sale ki date lazmi hai.')
+    if (isFutureDate(date)) return fail('Sale ki date aaj se aage ki hai, date theek karo.')
+    if (!isValidChametId(saleChametId)) return fail('Chamet ID sirf digits mein honi chahiye (4-15 digit).')
+    if (pay === 'partial') {
+      const r = num(received)
+      if (!(r > 0)) return fail('Partial mein received amount likho, ya Udhaar choose karo.')
+      if (r >= aNum) return fail('Received amount poora hai, Full Paid choose karo.')
+    }
+    if (pay !== 'full' && dueDate && (!isValidDate(dueDate) || dueDate < date))
+      return fail('Wapsi ki date sale ki date se pehle nahi ho sakti.')
+    const owner = chametIdOwner(db, typedId, customer.id)
+    if (owner && !window.confirm(`Ye Chamet ID (${typedId}) ${owner.name} ke record mein bhi hai.\n\nRecharge isi ID par karoon?`)) return
+    setErr('')
+    const paid = pay === 'full' ? aNum : pay === 'unpaid' ? 0 : num(received)
     const sale = addSale(customer.id, date, dNum, rNum || Math.round(aNum * 100000 / dNum), aNum, paid, pay === 'full' ? undefined : dueDate || undefined, typedId || undefined)
     setSaved(`Sale save ho gayi: ${fmt(dNum)} diamonds, ${pkr(aNum)} — ${customer.name}${typedId ? ` (ID ${typedId})` : ''}${isNewId ? ' · Nayi Chamet ID customer ke record mein save ho gayi.' : ''}`)
     // The receipt card carries the Chamet ID that was actually recharged.
     setReceipt({
+      saleId: sale.id,
       shopName: db.settings.shopName,
       customerName: customer.name,
       chametId: sale.chametId || typedId,
@@ -107,6 +137,7 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
         <span className="text-sm font-semibold text-slate-500">Default: {pkr(db.settings.defaultRatePerLakh)}/Lakh</span>
       </div>
       {saved && <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 font-semibold rounded-2xl p-4">{saved}</div>}
+      {err && <div className="bg-rose-50 dark:bg-rose-900/30 border border-rose-200 dark:border-rose-800 text-rose-800 dark:text-rose-200 font-semibold rounded-2xl p-4 flex gap-2"><Icon name="alertCircle" size={20} className="shrink-0 mt-0.5" />{err}</div>}
 
       <Card>
         <div className="flex justify-between items-center mb-3">
@@ -167,6 +198,7 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
                 </button>
               ))}
               {results.length === 0 && <p className="py-3 text-slate-500">Koi customer nahi mila. Upar “New Customer” se bana lo.</p>}
+              {allResults.length > results.length && <p className="py-2 text-sm text-slate-400">Aur {allResults.length - results.length} customers hain — naam ya ID likh kar dhoondo.</p>}
             </div>
           </>
         )}
@@ -219,7 +251,7 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
         {pay === 'partial' && (
           <div className="mt-3"><Label>Kitne mile? (Rs)</Label>
             <NumInput value={received} onChange={e => setReceived(e.target.value)} placeholder="0" />
-            {aNum > 0 && <p className="mt-1 text-rose-600 font-semibold">Baqi udhaar: {pkr(Math.max(0, aNum - num(received)))}</p>}
+            {aNum > 0 && <p className="mt-1 text-rose-600 font-semibold">Baqi udhaar: {pkr(Math.max(0, aNum - Math.max(0, num(received))))}</p>}
           </div>
         )}
         {pay !== 'full' && (
@@ -239,7 +271,7 @@ export default function Sale({ presetCustomer, onDone }: { presetCustomer?: Cust
             <p className="text-sm text-slate-500 mt-2">Ye date Pending mein dikhegi, guzar jaye to laal Overdue nishan lagega aur WhatsApp reminder mein bhi zikr hoga.</p>
           </div>
         )}
-        <PrimaryBtn onClick={save} disabled={!customer || !dNum || !aNum} className="w-full mt-4">
+        <PrimaryBtn onClick={save} disabled={!customer} className="w-full mt-4">
           Save Sale {aNum ? `· ${pkr(aNum)}` : ''}
         </PrimaryBtn>
         {!customer && <p className="text-center text-slate-500 mt-2 text-sm">Pehle customer choose karo</p>}

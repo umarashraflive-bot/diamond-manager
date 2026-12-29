@@ -7,12 +7,62 @@ export const fmt = (n: number) => Math.round(n).toLocaleString('en-US')
 export const pkr = (n: number) => 'Rs ' + fmt(n)
 export const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
 export const niceDate = (iso: string) => {
-  const d = new Date(iso + 'T00:00:00')
+  const d = new Date((iso || '') + 'T00:00:00')
+  if (isNaN(d.getTime())) return iso || '—'
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
 }
 export const daysAgo = (n: number) => { const d = new Date(); d.setDate(d.getDate() - n); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') }
 export const monthStart = () => today().slice(0, 8) + '01'
 export const num = (v: string) => { const n = parseFloat(v.replace(/,/g, '')); return isNaN(n) ? 0 : n }
+
+/** True for a real calendar date in yyyy-mm-dd form (rejects '', '2026-13-40', etc.). */
+export const isValidDate = (iso: string) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return false
+  const d = new Date(iso + 'T00:00:00')
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso
+}
+/** True when the date is after today (future entries distort profit/tags). */
+export const isFutureDate = (iso: string) => isValidDate(iso) && iso > today()
+
+/** Chamet IDs are digits only; strip spaces/paste junk so "123 456" and "123456" are one ID. */
+export const cleanChametId = (v: string) => (v || '').replace(/[^0-9]/g, '')
+/** Empty is allowed (ID optional); a given ID must be 4-15 digits. */
+export const isValidChametId = (v: string) => { const c = cleanChametId(v); return c === '' || /^\d{4,15}$/.test(c) }
+
+/** Empty phone is allowed; a given number needs a plausible national length. */
+export const isValidPhone = (phone: string) => {
+  if (!(phone || '').trim()) return true
+  const { national } = parsePhone(phone)
+  return national.length >= 7 && national.length <= 12
+}
+
+/**
+ * PIN storage: never keep the plain PIN. This is a salted one-way hash
+ * (cyrb53-based) — not bank-grade, but the PIN no longer sits readable in
+ * localStorage or in a shared backup. Old plain PINs still verify once and
+ * are migrated to the hash on load (see normalizeDB).
+ */
+export const hashPin = (pin: string) => {
+  const s = 'diamond-manager-pin:' + pin
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i)
+    h1 = Math.imul(h1 ^ ch, 2654435761)
+    h2 = Math.imul(h2 ^ ch, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return 'h1:' + (h2 >>> 0).toString(16) + (h1 >>> 0).toString(16)
+}
+export const isHashedPin = (stored: string) => (stored || '').startsWith('h1:')
+export const verifyPin = (stored: string, pin: string) =>
+  !!stored && (isHashedPin(stored) ? stored === hashPin(pin.trim()) : stored === pin.trim())
+
+/** Escape one CSV cell; leading =,+,-,@ get a quote so Excel cannot run them as formulas. */
+export const csvCell = (v: string) => {
+  const s = /^[=+\-@\t\r]/.test(v) ? "'" + v : v
+  return '"' + s.replace(/"/g, '""') + '"'
+}
 export const waLink = (phone: string, msg: string) => {
   let p = phone.replace(/[^0-9]/g, '')
   if (p.startsWith('0')) p = '92' + p.slice(1)

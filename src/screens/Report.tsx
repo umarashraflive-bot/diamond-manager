@@ -5,7 +5,8 @@
  */
 import { useMemo, useState } from 'react'
 import { useStore, primaryChametId } from '../lib/store'
-import { fmt, pkr, today, daysAgo, monthStart, niceDate, num, download } from '../lib/utils'
+import { fmt, pkr, today, daysAgo, monthStart, niceDate, num } from '../lib/utils'
+import { saveTextFile } from '../lib/files'
 import { Card, Label, NumInput, TextInput, PrimaryBtn, Empty, Stat, confirmDelete } from '../components/ui'
 import { Icon } from '../components/icons'
 
@@ -66,13 +67,16 @@ export default function Report() {
     return [...m.entries()].sort((a, b) => b[1].profit - a[1].profit).slice(0, 10)
   }, [sales])
 
-  const exportCsv = () => {
+  const [csvMsg, setCsvMsg] = useState('')
+  const exportCsv = async () => {
     const rows = [['Date', 'Customer', 'Chamet ID', 'Diamonds', 'Rate/Lakh', 'Amount PKR', 'Paid PKR', 'Udhaar PKR', 'FIFO Cost PKR', 'Profit PKR']]
     for (const s of [...sales].sort((a, b) => a.date.localeCompare(b.date))) {
       const c = db.customers.find(x => x.id === s.customerId)
       rows.push([s.date, c?.name || '', s.chametId || (c ? primaryChametId(c) : ''), String(s.diamonds), String(s.ratePerLakh), String(Math.round(s.amountPkr)), String(Math.round(s.paidPkr)), String(Math.round(s.amountPkr - s.paidPkr)), String(Math.round(s.fifoCost)), String(Math.round(s.amountPkr - s.fifoCost))])
     }
-    download(`diamond-sales-${start}-to-${end}.csv`, rows.map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv')
+    try {
+      setCsvMsg(await saveTextFile(`diamond-sales-${start}-to-${end}.csv`, rows.map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv'))
+    } catch (e) { setCsvMsg(e instanceof Error ? e.message : 'CSV save nahi hua.') }
   }
 
   return (
@@ -98,6 +102,7 @@ export default function Report() {
       </div>
 
       <button onClick={exportCsv} className="w-full h-14 rounded-2xl bg-accent-600 text-white font-bold text-lg flex items-center justify-center gap-2"><Icon name="download" size={20} />Excel / CSV Download</button>
+      {csvMsg && <p className="text-sm font-semibold text-slate-600 dark:text-slate-300 text-center">{csvMsg}</p>}
 
       <Card>
         <div className="grid grid-cols-3 gap-2 mb-3">

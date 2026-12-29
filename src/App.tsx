@@ -5,7 +5,8 @@
  */
 import { useRef, useState, type JSX } from 'react'
 import { useStore } from './lib/store'
-import { fmt, num, download, today, THEMES } from './lib/utils'
+import { fmt, num, today, THEMES } from './lib/utils'
+import { saveTextFile, shareTextFile } from './lib/files'
 import { Card, Label, NumInput, TextInput, PrimaryBtn, SoftBtn } from './components/ui'
 import { Icon } from './components/icons'
 import Home, { Tab } from './screens/Home'
@@ -69,12 +70,27 @@ export default function App() {
 
   const goSale = (c: Customer) => { setSaleCustomer(c); setSaleKey(k => k + 1); setTab('sale') }
 
-  const exportBackup = () => download(`diamond-manager-backup-${today()}.json`, JSON.stringify(db, null, 2), 'application/json')
+  const [backupBusy, setBackupBusy] = useState('')
+  const backupFile = () => ({ name: `diamond-manager-backup-${today()}.json`, text: JSON.stringify(db, null, 2) })
+  const exportBackup = async () => {
+    const f = backupFile()
+    setBackupBusy('save')
+    try { setMsg(await saveTextFile(f.name, f.text, 'application/json')) }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'Backup save nahi hua.') }
+    finally { setBackupBusy('') }
+  }
+  const shareBackup = async () => {
+    const f = backupFile()
+    setBackupBusy('share')
+    try { setMsg(await shareTextFile(f.name, f.text, 'application/json', 'Diamond Manager Backup')) }
+    catch (e) { setMsg(e instanceof Error ? e.message : 'Backup share nahi hua.') }
+    finally { setBackupBusy('') }
+  }
   const importBackup = (f: File) => {
     f.text().then(t => {
       try { importDB(JSON.parse(t) as DB); setMsg('Backup restore ho gaya.') }
-      catch { setMsg('File theek nahi hai.') }
-    })
+      catch { setMsg('File theek nahi hai, ye Diamond Manager backup nahi lagti.') }
+    }).catch(() => setMsg('File parhi nahi gayi, dobara try karo.'))
   }
 
   return (
@@ -250,11 +266,14 @@ export default function App() {
               <h3 className="font-extrabold mb-1 flex items-center gap-2"><Icon name="archive" size={19} className="text-slate-400" />Backup</h3>
               <p className="text-sm text-slate-500 mb-3">Data is phone/browser mein save hai. Backup file bana kar WhatsApp/email par apne paas rakh lo. Doosre phone par yehi file import karne se record aa jayega.</p>
               <div className="flex gap-2">
-                <SoftBtn onClick={exportBackup} className="flex-1 !h-12"><Icon name="download" size={17} />Backup Download</SoftBtn>
+                <SoftBtn onClick={exportBackup} className="flex-1 !h-12"><Icon name="download" size={17} />{backupBusy === 'save' ? 'Save ho raha…' : 'Backup Save Karo'}</SoftBtn>
+                <SoftBtn onClick={shareBackup} className="flex-1 !h-12"><Icon name="share" size={17} />{backupBusy === 'share' ? 'Share ho raha…' : 'Backup Share Karo'}</SoftBtn>
+              </div>
+              <div className="flex gap-2 mt-2">
                 {admin
                   ? <SoftBtn onClick={() => fileRef.current?.click()} className="flex-1 !h-12"><Icon name="upload" size={17} />Backup Import</SoftBtn>
                   : <div className="flex-1 h-12 px-3 rounded-2xl bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 font-semibold text-sm flex items-center justify-center gap-1.5 text-center"><Icon name="lock" size={15} />Import ke liye Admin Mode on karo</div>}
-                <input ref={fileRef} type="file" accept="application/json" className="hidden"
+                <input ref={fileRef} type="file" accept="application/json,.json" className="hidden"
                   onChange={e => { const f = e.target.files?.[0]; if (f) importBackup(f); e.target.value = '' }} />
               </div>
             </Card>

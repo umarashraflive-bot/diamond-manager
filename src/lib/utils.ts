@@ -60,13 +60,6 @@ export const addDays = (iso: string, n: number) => {
 /** Days from today until a date (negative = already passed). */
 export const daysUntil = (iso: string) =>
   Math.round((new Date(iso + 'T00:00:00').getTime() - new Date(today() + 'T00:00:00').getTime()) / 86400000)
-export function download(filename: string, text: string, type = 'text/plain') {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(new Blob([text], { type }))
-  a.download = filename
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000)
-}
 export const PACKAGES = [
   { label: '15k', diamonds: 15000 }, { label: '20k', diamonds: 20000 },
   { label: '30k', diamonds: 30000 }, { label: '40k', diamonds: 40000 },

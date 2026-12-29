@@ -1,12 +1,18 @@
+/**
+ * Report screen: sales, FIFO cost and profit for today / 7 days / month /
+ * all / custom range, day-by-day, batch-wise and top-client views, expenses
+ * (subtracted from net profit) and CSV export.
+ */
 import { useMemo, useState } from 'react'
-import { useStore } from '../lib/store'
+import { useStore, primaryChametId } from '../lib/store'
 import { fmt, pkr, today, daysAgo, monthStart, niceDate, num, download } from '../lib/utils'
 import { Card, Label, NumInput, TextInput, PrimaryBtn, Empty, Stat, confirmDelete } from '../components/ui'
+import { Icon } from '../components/icons'
 
 type Range = 'today' | '7d' | 'month' | 'all' | 'custom'
 
 export default function Report() {
-  const { db, addExpense, deleteExpense } = useStore()
+  const { db, addExpense, deleteExpense, admin } = useStore()
   const [range, setRange] = useState<Range>('month')
   const [from, setFrom] = useState(daysAgo(30))
   const [to, setTo] = useState(today())
@@ -64,7 +70,7 @@ export default function Report() {
     const rows = [['Date', 'Customer', 'Chamet ID', 'Diamonds', 'Rate/Lakh', 'Amount PKR', 'Paid PKR', 'Udhaar PKR', 'FIFO Cost PKR', 'Profit PKR']]
     for (const s of [...sales].sort((a, b) => a.date.localeCompare(b.date))) {
       const c = db.customers.find(x => x.id === s.customerId)
-      rows.push([s.date, c?.name || '', c?.chametId || '', String(s.diamonds), String(s.ratePerLakh), String(Math.round(s.amountPkr)), String(Math.round(s.paidPkr)), String(Math.round(s.amountPkr - s.paidPkr)), String(Math.round(s.fifoCost)), String(Math.round(s.amountPkr - s.fifoCost))])
+      rows.push([s.date, c?.name || '', s.chametId || (c ? primaryChametId(c) : ''), String(s.diamonds), String(s.ratePerLakh), String(Math.round(s.amountPkr)), String(Math.round(s.paidPkr)), String(Math.round(s.amountPkr - s.paidPkr)), String(Math.round(s.fifoCost)), String(Math.round(s.amountPkr - s.fifoCost))])
     }
     download(`diamond-sales-${start}-to-${end}.csv`, rows.map(r => r.map(x => `"${x.replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv')
   }
@@ -74,7 +80,7 @@ export default function Report() {
       <div className="flex gap-2 overflow-x-auto pb-1">
         {([['today', 'Aaj'], ['7d', '7 Din'], ['month', 'Ye Mahina'], ['all', 'Sab'], ['custom', 'Custom']] as [Range, string][]).map(([v, label]) => (
           <button key={v} onClick={() => setRange(v)}
-            className={`h-11 px-4 rounded-full font-bold whitespace-nowrap ${range === v ? 'bg-teal-600 text-white' : 'bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}>{label}</button>
+            className={`h-11 px-4 rounded-full font-bold whitespace-nowrap ${range === v ? 'bg-accent-600 text-white' : 'bg-white dark:bg-slate-800 border-2 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'}`}>{label}</button>
         ))}
       </div>
       {range === 'custom' && (
@@ -91,16 +97,16 @@ export default function Report() {
         <Stat label="Net Profit" value={pkr(net)} sub={`Expenses ${pkr(expTotal)}`} accent="text-emerald-600 dark:text-emerald-400" />
       </div>
 
-      <button onClick={exportCsv} className="w-full h-14 rounded-2xl bg-teal-600 text-white font-bold text-lg">⬇ Excel / CSV Download</button>
+      <button onClick={exportCsv} className="w-full h-14 rounded-2xl bg-accent-600 text-white font-bold text-lg flex items-center justify-center gap-2"><Icon name="download" size={20} />Excel / CSV Download</button>
 
       <Card>
         <div className="grid grid-cols-3 gap-2 mb-3">
           {([['day', 'Roz ka'], ['batch', 'Batch wise'], ['clients', 'Top Clients']] as const).map(([v, label]) => (
             <button key={v} onClick={() => setView(v)}
-              className={`h-11 rounded-xl font-bold ${view === v ? 'bg-teal-600 text-white' : 'bg-slate-50 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>{label}</button>
+              className={`h-11 rounded-xl font-bold ${view === v ? 'bg-accent-600 text-white' : 'bg-slate-50 dark:bg-slate-700 text-slate-600 dark:text-slate-300'}`}>{label}</button>
           ))}
         </div>
-        {sales.length === 0 ? <Empty icon="📊" title="Is range mein sale nahi" sub="Upar se doosri range choose karo." /> : (
+        {sales.length === 0 ? <Empty icon={<Icon name="chart" size={48} />} title="Is range mein sale nahi" sub="Upar se doosri range choose karo." /> : (
           view === 'day' ? byDay.map(([date, r]) => (
             <div key={date} className="flex items-center gap-3 py-3 border-b border-slate-100 dark:border-slate-700 last:border-0">
               <div className="flex-1"><div className="font-bold text-slate-800 dark:text-slate-100">{niceDate(date)}</div>
@@ -128,7 +134,7 @@ export default function Report() {
       </Card>
 
       <Card>
-        <h2 className="font-extrabold text-lg text-slate-800 dark:text-slate-100 mb-3">💸 Expense Add Karo</h2>
+        <h2 className="font-extrabold text-lg text-slate-800 dark:text-slate-100 mb-3 flex items-center gap-2"><Icon name="banknote" size={20} className="text-rose-500" />Expense Add Karo</h2>
         <div className="space-y-3">
           <div className="grid grid-cols-2 gap-3">
             <div><Label>Amount (Rs)</Label><NumInput value={expAmt} onChange={e => setExpAmt(e.target.value)} placeholder="0" /></div>
@@ -143,7 +149,7 @@ export default function Report() {
               <div className="flex-1"><div className="font-bold text-slate-800 dark:text-slate-100">{e.note || 'Expense'}</div>
                 <div className="text-sm text-slate-500">{niceDate(e.date)}</div></div>
               <div className="font-extrabold text-rose-600">-{pkr(e.amountPkr)}</div>
-              <button onClick={() => confirmDelete('ye expense') && deleteExpense(e.id)} className="text-rose-500 font-bold">✕</button>
+              {admin && <button onClick={() => confirmDelete('ye expense') && deleteExpense(e.id)} aria-label="Expense delete karo" className="text-rose-500 p-1"><Icon name="trash" size={16} /></button>}
             </div>
           ))}
         </div>}

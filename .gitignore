@@ -9,3 +9,7 @@ android/local.properties
 # binary assets replaced by vector drawables for cloud build
 *.png
 android/gradle/wrapper/gradle-wrapper.jar
+
+# generated locally (single-file demo, TS build info)
+diamond-manager-web.html
+tsconfig.tsbuildinfo

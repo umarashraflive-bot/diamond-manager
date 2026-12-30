@@ -49,17 +49,20 @@ flat single-color icons. Dark/light mode upar wale moon/sun button se badalta ha
 
 ## Data kahan save hota hai?
 
-Abhi **local-first** hai: data phone (APK) ya browser (web) ke andar save hota hai,
-koi account nahi chahiye. Is ka matlab: APK aur web ka data abhi **alag alag** hai —
-ye connected/sync nahi hain. Ek se doosre par le jane ke liye Settings →
-**Backup Download** kar ke file doosri jagah **Backup Import** kar lo
-(import Admin Mode mein hota hai). Purana data/backup naye versions mein bhi chalta hai.
+**Local-first + Cloud Sync (Supabase):** data phone (APK) ya browser (web) ke
+andar save hota hai, app offline bhi chalti hai. Settings → **Cloud Sync** mein
+email/password se account bana kar login karo to poora record Supabase ke
+`app_state` table mein sync honay lagta hai (har user ki apni row, RLS se sirf
+owner parh/likh sakta hai). App uninstall kar ke dobara install karo ya phone
+badal lo, login karte hi record khud wapas aa jata hai; web version par bhi
+wohi record dikhta hai. Pehli login par phone wala record cloud par jata hai,
+udta nahi. Dono jagah record ho to naya wala jeetta hai, purana local backup
+key mein mehfooz rehta hai. **PIN cloud par kabhi nahi jata.**
+Backup Save/Share/Import bhi wesay hi hai (import Admin Mode mein hota hai).
 
-**Asli auto-sync ke liye** Supabase lagana hoga (free tier kaafi hai):
-1. supabase.com par project banao
-2. `supabase/schema.sql` ko SQL Editor mein run karo (tables + row level security ready hai)
-3. `.env.example` ko `.env` bana kar `VITE_SUPABASE_URL` aur `VITE_SUPABASE_ANON_KEY` daalo
-4. Phir data layer (`src/lib/store.tsx`) mein Supabase sync jodna hoga — structure isi liye alag rakha hai
+Supabase setup: `supabase/schema.sql` ko SQL Editor mein run karo (ek `app_state`
+table + RLS). Project URL aur anon key `src/lib/sync.ts` mein hain (anon key
+public hoti hai, hifazat login + RLS se hai).
 
 ## Code structure
 
@@ -71,12 +74,13 @@ src/
   lib/types.ts         Data model (purane data ke liye optional fields)
   lib/utils.ts         Formatting, dates, phone, packages, theme list
   lib/receipt.ts       Recharge Receipt Card (canvas PNG, save/share)
+  lib/sync.ts          Supabase cloud sync (login, reconcile rules, PIN strip)
   components/ui.tsx    Shared design: cards, inputs, buttons, badges
   components/icons.tsx Flat single-color SVG icons (diamond 💎 emoji hi rehta hai)
   components/ReceiptCard.tsx  Receipt preview modal
   index.css            Theme accent variables (8 colors) + Tailwind
 android/               Capacitor Android project
-supabase/schema.sql    Sync ke liye ready database schema (abhi connected nahi)
+supabase/schema.sql    Cloud sync schema (app_state table + RLS)
 ```
 
 ## Versions (latest stable, Dec 2026 mein check kiye)

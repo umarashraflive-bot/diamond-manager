@@ -15,15 +15,21 @@
  * - Data safety: corrupt saved data is preserved under a separate key with a
  *   warning instead of being silently overwritten; save failures surface.
  *
- * Data is local to this device/browser for now. Phone-web sync is planned via
- * Supabase (see supabase/schema.sql); until then use Backup export/import.
+ * Cloud sync (Supabase, see lib/sync.ts): when signed in, the whole record
+ * syncs to the user's own app_state row. Local storage stays the working
+ * copy, so the app works offline and uploads when the internet returns.
+ * The PIN never leaves the device.
  */
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { DB, emptyDB, Purchase, Customer, Sale, Allocation, Payment } from './types'
 import { uid, today, fmt, cleanChametId, hashPin, isHashedPin, verifyPin, isValidDate } from './utils'
+import { supabase, stripPin, decideSync, withLocalPin, estimateLocalUpdatedAt, type User } from './sync'
 
 const KEY = 'diamond-manager-v1'
+const UPDATED_KEY = 'diamond-manager-v1-updated-at'
 export const PRE_IMPORT_KEY = 'diamond-manager-pre-import-backup'
+/** Losing side of a cloud sync conflict is preserved here before overwrite. */
+export const PRE_SYNC_KEY = 'diamond-manager-pre-sync-backup'
 
 /** All Chamet IDs of a customer (first = default). Old data falls back to the single chametId. */
 export function customerIds(c: Customer): string[] {
@@ -175,6 +181,19 @@ export interface Store {
   setSettings: (patch: Partial<DB['settings']>) => void
   /** Replace the record with a validated backup; the current PIN is kept. */
   importDB: (d: DB) => boolean
+  /** Cloud sync: signed-in email ('' = signed out, local only). */
+  syncEmail: string
+  /** Cloud sync state for the Settings card / header indicator. */
+  syncStatus: 'off' | 'syncing' | 'synced' | 'error'
+  /** Epoch ms of the last successful sync (0 = never). */
+  lastSyncAt: number
+  /** Last sync problem in plain words ('' = none). App keeps working locally. */
+  syncError: string
+  signUpSync: (email: string, password: string) => Promise<{ ok: boolean; message: string }>
+  signInSync: (email: string, password: string) => Promise<{ ok: boolean; message: string }>
+  signOutSync: () => Promise<void>
+  /** Reconcile with the cloud now (pull-compare-push). */
+  syncNow: () => Promise<{ ok: boolean; message: string }>
 }
 
 const Ctx = createContext<Store>(null as unknown as Store)
@@ -450,6 +469,143 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   }, [adminUntil])
   const adminLeftSec = Math.max(0, Math.ceil((adminUntil - now) / 1000))
   const admin = adminLeftSec > 0
+
+  /* ---------- Cloud sync (Supabase) ---------- */
+  const [syncUser, setSyncUser] = useState<User | null>(null)
+  const [syncStatus, setSyncStatus] = useState<'off' | 'syncing' | 'synced' | 'error'>('off')
+  const [lastSyncAt, setLastSyncAt] = useState(0)
+  const [syncError, setSyncError] = useState('')
+  const dbRef = useRef(db)
+  dbRef.current = db
+  const userRef = useRef<User | null>(null)
+  userRef.current = syncUser
+  // Stripped JSON last known to be in the cloud; uploads only when it changes.
+  const cloudJsonRef = useRef<string | null>(null)
+  // True once the login reconcile finished for the current user; edits made
+  // before that must not upload over a cloud record we have not seen yet.
+  const reconciledForRef = useRef('')
+  const applyingRemoteRef = useRef(false)
+  const syncBusyRef = useRef(false)
+  const localUpdatedAtRef = useRef(0)
+  if (!localUpdatedAtRef.current) {
+    let stored = 0
+    try { stored = Number(localStorage.getItem(UPDATED_KEY)) || 0 } catch { /* ignore */ }
+    localUpdatedAtRef.current = stored || estimateLocalUpdatedAt(initial.db)
+  }
+
+  const markSynced = useCallback(() => {
+    setLastSyncAt(Date.now()); setSyncStatus('synced'); setSyncError('')
+  }, [])
+  const markSyncError = useCallback((message: string) => {
+    setSyncStatus('error'); setSyncError(message)
+  }, [])
+
+  /** Upload the current record (PIN stripped). Returns true on success. */
+  const pushToCloud = useCallback(async (): Promise<boolean> => {
+    const user = userRef.current
+    if (!user) return false
+    const snapshot = stripPin(dbRef.current)
+    const json = JSON.stringify(snapshot)
+    if (json === cloudJsonRef.current) { markSynced(); return true }
+    setSyncStatus('syncing')
+    const { error } = await supabase().from('app_state').upsert({
+      owner: user.id, data: snapshot, updated_at: new Date().toISOString(),
+    })
+    if (error) {
+      markSyncError('Cloud par save nahi hua. Internet check karo, record phone mein mehfooz hai aur baad mein khud sync ho jayega.')
+      return false
+    }
+    cloudJsonRef.current = json
+    markSynced()
+    // Edited again while uploading: upload the newer state too.
+    if (JSON.stringify(stripPin(dbRef.current)) !== json) return pushToCloud()
+    return true
+  }, [markSynced, markSyncError])
+
+  /**
+   * Login / manual reconcile: fetch the cloud row, decide who wins
+   * (see decideSync), preserve the losing copy locally, then apply/upload.
+   * First login with an empty cloud uploads the phone record as-is.
+   */
+  const reconcile = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    const user = userRef.current
+    if (!user) return { ok: false, message: 'Pehle login karo.' }
+    if (syncBusyRef.current) return { ok: false, message: 'Sync pehle se chal raha hai.' }
+    syncBusyRef.current = true
+    setSyncStatus('syncing')
+    try {
+      const { data: row, error } = await supabase()
+        .from('app_state').select('data, updated_at').eq('owner', user.id).maybeSingle()
+      if (error) {
+        markSyncError('Cloud se record nahi mila. Internet check kar ke dobara try karo.')
+        return { ok: false, message: 'Cloud se rabta nahi hua. Record phone mein mehfooz hai.' }
+      }
+      const local = dbRef.current
+      const cloudRaw = row?.data as DB | undefined
+      const cloudCheck = cloudRaw ? validateBackup(cloudRaw) : null
+      const cloud = cloudCheck?.ok ? cloudCheck.db! : null
+      const cloudUpdatedAt = row?.updated_at ? new Date(row.updated_at).getTime() : 0
+      const decision = decideSync(local, localUpdatedAtRef.current, cloud, cloudUpdatedAt)
+
+      if (decision === 'download-cloud' && cloud) {
+        // Preserve the phone copy before the cloud record replaces it.
+        try { localStorage.setItem(PRE_SYNC_KEY, JSON.stringify(stripPin(local))) } catch { /* ignore */ }
+        applyingRemoteRef.current = true
+        setDb(normalizeDB(withLocalPin(cloud, local.settings.pin)))
+        localUpdatedAtRef.current = cloudUpdatedAt
+        try { localStorage.setItem(UPDATED_KEY, String(cloudUpdatedAt)) } catch { /* ignore */ }
+        cloudJsonRef.current = JSON.stringify(stripPin(cloud))
+        reconciledForRef.current = user.id
+        markSynced()
+        return { ok: true, message: 'Cloud wala record is phone par aa gaya hai.' }
+      }
+      if (decision === 'upload-local' && cloud &&
+          JSON.stringify(stripPin(cloud)) !== JSON.stringify(stripPin(local))) {
+        // Phone record is newer: keep the cloud copy locally before overwrite.
+        try { localStorage.setItem(PRE_SYNC_KEY, JSON.stringify(stripPin(cloud))) } catch { /* ignore */ }
+      }
+      reconciledForRef.current = user.id
+      cloudJsonRef.current = decision === 'already-same' ? JSON.stringify(stripPin(local)) : cloudJsonRef.current
+      const ok = await pushToCloud()
+      return ok
+        ? { ok: true, message: decision === 'already-same' ? 'Record pehle se sync hai.' : 'Phone wala record cloud par save ho gaya hai.' }
+        : { ok: false, message: 'Cloud par save nahi hua. Internet check karo.' }
+    } finally {
+      syncBusyRef.current = false
+    }
+  }, [markSynced, markSyncError, pushToCloud])
+
+  // Session: restore on start, follow sign-in/out, reconcile on login.
+  useEffect(() => {
+    let alive = true
+    supabase().auth.getSession().then(({ data }) => {
+      if (alive && data.session?.user) setSyncUser(data.session.user)
+    }).catch(() => { /* offline: app keeps working locally */ })
+    const { data: sub } = supabase().auth.onAuthStateChange((_event, session) => {
+      setSyncUser(session?.user ?? null)
+    })
+    return () => { alive = false; sub.subscription.unsubscribe() }
+  }, [])
+  useEffect(() => {
+    if (!syncUser) {
+      reconciledForRef.current = ''
+      cloudJsonRef.current = null
+      setSyncStatus('off'); setSyncError('')
+      return
+    }
+    if (reconciledForRef.current !== syncUser.id) void reconcile()
+  }, [syncUser, reconcile])
+  // Internet wapas aaye to adhoora sync poora karo.
+  useEffect(() => {
+    const onOnline = () => {
+      if (!userRef.current) return
+      if (reconciledForRef.current === userRef.current.id) void pushToCloud()
+      else void reconcile()
+    }
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [pushToCloud, reconcile])
+
   useEffect(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify(db))
@@ -457,7 +613,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setSaveError('Record phone mein save nahi ho raha (storage full ho sakti hai). Settings se backup bana lo.')
     }
-  }, [db])
+    if (applyingRemoteRef.current) { applyingRemoteRef.current = false; return }
+    // Local change: stamp it and schedule a debounced cloud upload.
+    localUpdatedAtRef.current = Date.now()
+    try { localStorage.setItem(UPDATED_KEY, String(localUpdatedAtRef.current)) } catch { /* ignore */ }
+    const user = userRef.current
+    if (!user || reconciledForRef.current !== user.id) return
+    if (JSON.stringify(stripPin(db)) === cloudJsonRef.current) return
+    const t = setTimeout(() => { void pushToCloud() }, 1500)
+    return () => clearTimeout(t)
+  }, [db, pushToCloud])
   useEffect(() => { document.documentElement.classList.toggle('dark', db.settings.dark) }, [db.settings.dark])
   useEffect(() => { document.documentElement.dataset.accent = db.settings.theme || 'teal' }, [db.settings.theme])
 
@@ -610,7 +775,23 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         `Data restored from backup file (${check.counts!.customers} customers, ${check.counts!.sales} sales)`))
       return true
     },
-  }), [db, admin, adminLeftSec, saveError, initial.warning])
+    syncEmail: syncUser?.email || '',
+    syncStatus, lastSyncAt, syncError,
+    signUpSync: async (email, password) => {
+      const { data, error } = await supabase().auth.signUp({ email: email.trim(), password })
+      if (error) return { ok: false, message: 'Account nahi bana: ' + error.message }
+      if (!data.session)
+        return { ok: true, message: 'Account ban gaya hai. Email par confirmation link aaya hoga, woh khol kar phir yahan login karo.' }
+      return { ok: true, message: 'Account ban gaya aur login bhi ho gaya. Record cloud par sync ho raha hai.' }
+    },
+    signInSync: async (email, password) => {
+      const { error } = await supabase().auth.signInWithPassword({ email: email.trim(), password })
+      if (error) return { ok: false, message: 'Login nahi hua. Email/password check karo.' }
+      return { ok: true, message: 'Login ho gaya. Record sync ho raha hai.' }
+    },
+    signOutSync: async () => { await supabase().auth.signOut().catch(() => { /* local session clears anyway */ }) },
+    syncNow: () => reconcile(),
+  }), [db, admin, adminLeftSec, saveError, initial.warning, syncUser, syncStatus, lastSyncAt, syncError, reconcile])
 
   return <Ctx.Provider value={store}>{children}</Ctx.Provider>
 }

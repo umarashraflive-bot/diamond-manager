@@ -14,7 +14,7 @@ export type IconName =
   | 'money' | 'banknote' | 'palette' | 'download' | 'upload' | 'star'
   | 'receipt' | 'calendar' | 'clock' | 'phone' | 'whatsapp' | 'repeat'
   | 'half' | 'lock' | 'archive' | 'checkCircle' | 'alertCircle'
-  | 'shield' | 'pencil' | 'trash' | 'share'
+  | 'shield' | 'pencil' | 'trash' | 'share' | 'cloud'
 
 const PATHS: Record<IconName, JSX.Element> = {
   home: (<>
@@ -170,6 +170,7 @@ const PATHS: Record<IconName, JSX.Element> = {
     <circle cx="17.5" cy="18.5" r="2.6" />
     <path d="m8.3 10.8 6.9-4M8.3 13.2l6.9 4" />
   </>),
+  cloud: <path d="M7 18.5h10.2a4.3 4.3 0 0 0 .8-8.5A6 6 0 0 0 6.4 8.6 4.8 4.8 0 0 0 7 18.5z" />,
 }
 
 export function Icon({ name, size = 20, className = '' }: { name: IconName; size?: number; className?: string }) {

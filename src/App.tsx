@@ -28,7 +28,8 @@ const NAV: { tab: Tab; icon: JSX.Element; label: string }[] = [
 const TITLES: Record<Tab, string> = { home: 'Diamond Manager', sale: 'New Sale', stock: 'Stock', pending: 'Pending Udhaar', customers: 'Customers', report: 'Report' }
 
 export default function App() {
-  const { db, setSettings, importDB, admin, adminLeftSec, unlockAdmin, lockAdmin, dataWarning, saveError } = useStore()
+  const { db, setSettings, importDB, admin, adminLeftSec, unlockAdmin, lockAdmin, dataWarning, saveError,
+    syncEmail, syncStatus, lastSyncAt, syncError, signUpSync, signInSync, signOutSync, syncNow } = useStore()
   const [tab, setTab] = useState<Tab>('home')
   const [saleCustomer, setSaleCustomer] = useState<Customer | null>(null)
   const [saleKey, setSaleKey] = useState(0)
@@ -52,6 +53,11 @@ export default function App() {
   const [backupMsg, setBackupMsg] = useState('')
   const [backupMsgErr, setBackupMsgErr] = useState(false)
   const [backupPopup, setBackupPopup] = useState(false)
+  const [syncEmailInput, setSyncEmailInput] = useState('')
+  const [syncPassword, setSyncPassword] = useState('')
+  const [syncBusy, setSyncBusy] = useState('')
+  const [syncMsg, setSyncMsg] = useState('')
+  const [syncMsgErr, setSyncMsgErr] = useState(false)
   const showBackupMsg = (text: string, err = false) => { setBackupMsg(text); setBackupMsgErr(err); setBackupPopup(true) }
   // Wrong-PIN guard: 3 wrong tries lock PIN entry for 30 seconds.
   const [pinFails, setPinFails] = useState(0)
@@ -163,6 +169,14 @@ export default function App() {
         <div className="max-w-xl mx-auto px-4 h-16 flex items-center gap-2">
           <span className="text-accent-600 dark:text-accent-300"><span style={{ fontSize: 26, lineHeight: 1 }} aria-hidden="true">💎</span></span>
           <h1 className="font-extrabold text-xl flex-1 min-w-0 truncate">{TITLES[tab]}</h1>
+          {syncEmail && (
+            <span className={`shrink-0 inline-flex items-center gap-1 h-8 px-2.5 rounded-full text-xs font-extrabold ${syncStatus === 'error'
+              ? 'bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300'
+              : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'}`}
+              title={syncStatus === 'error' ? syncError : 'Cloud sync on hai'}>
+              <Icon name="cloud" size={14} />{syncStatus === 'syncing' ? 'Sync…' : syncStatus === 'error' ? 'Sync ruka' : 'Synced'}
+            </span>
+          )}
           {admin && (
             <span className="shrink-0 inline-flex items-center gap-1 h-8 px-2.5 rounded-full bg-rose-100 dark:bg-rose-900/40 text-rose-700 dark:text-rose-300 text-xs font-extrabold"
               title="Admin Mode on hai, Delete/Edit khulay hain">
@@ -332,6 +346,65 @@ export default function App() {
                   {db.settings.pin && <button onClick={() => { setSettings({ pin: '' }); lockAdmin(); showMsg('PIN off ho gaya, Admin Mode bhi band ho gaya.') }} className="text-rose-600 font-bold mt-2">PIN band karo</button>}
                 </>
               )}
+            </Card>
+            <Card>
+              <div className="flex items-center gap-2">
+                <h3 className="font-extrabold flex items-center gap-2 flex-1"><Icon name="cloud" size={20} className={syncEmail ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'} />Cloud Sync</h3>
+                <span className={`text-xs font-extrabold px-2.5 py-1 rounded-full ${syncEmail
+                  ? 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300'
+                  : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'}`}>
+                  {syncEmail ? (syncStatus === 'syncing' ? 'SYNC HO RAHA' : syncStatus === 'error' ? 'SYNC RUKA HAI' : 'ON · SYNCED') : 'OFF'}
+                </span>
+              </div>
+              {syncEmail ? (
+                <>
+                  <p className="text-sm text-slate-500 mt-2">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">{syncEmail}</span> se login hai.
+                    Record cloud par save hota hai — app uninstall kar ke dobara install karo, login karo, record khud wapas aa jayega.
+                    {lastSyncAt > 0 && <> Aakhri sync: {new Date(lastSyncAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}.</>}
+                  </p>
+                  {syncError && <p className="text-rose-600 dark:text-rose-400 font-semibold mt-2 flex items-center gap-1.5"><Icon name="alertCircle" size={16} />{syncError}</p>}
+                  <div className="flex gap-2 mt-3">
+                    <SoftBtn disabled={!!syncBusy} className="flex-1 !h-12" onClick={async () => {
+                      setSyncBusy('now')
+                      const r = await syncNow()
+                      setSyncMsg(r.message); setSyncMsgErr(!r.ok); setSyncBusy('')
+                    }}><Icon name="repeat" size={17} />{syncBusy === 'now' ? 'Sync ho raha…' : 'Abhi Sync Karo'}</SoftBtn>
+                    <SoftBtn disabled={!!syncBusy} className="flex-1 !h-12" onClick={async () => {
+                      setSyncBusy('out'); await signOutSync()
+                      setSyncMsg('Logout ho gaya. Record is phone mein wesay hi hai, cloud par bhi mehfooz hai.'); setSyncMsgErr(false); setSyncBusy('')
+                    }}>Logout</SoftBtn>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm text-slate-500 mt-2">
+                    Login karne se record cloud par save honay lagega. App uninstall ho jaye ya phone badal lo,
+                    login karte hi record khud wapas aa jayega. Pehli dafa login par is phone wala record cloud par jayega, udega nahi.
+                  </p>
+                  <div className="space-y-2 mt-3">
+                    <TextInput type="email" autoComplete="email" value={syncEmailInput}
+                      onChange={e => setSyncEmailInput(e.target.value)} placeholder="Email" aria-label="Cloud sync email" className="w-full" />
+                    <TextInput type="password" autoComplete="current-password" value={syncPassword}
+                      onChange={e => setSyncPassword(e.target.value)} placeholder="Password (kam se kam 6 harf)" aria-label="Cloud sync password" className="w-full" />
+                  </div>
+                  <div className="flex gap-2 mt-3">
+                    <PrimaryBtn disabled={!!syncBusy} className="flex-1 !h-12" onClick={async () => {
+                      if (!syncEmailInput.trim() || syncPassword.length < 6) { setSyncMsg('Email aur kam se kam 6 harf ka password likho.'); setSyncMsgErr(true); return }
+                      setSyncBusy('in')
+                      const r = await signInSync(syncEmailInput, syncPassword)
+                      setSyncMsg(r.message); setSyncMsgErr(!r.ok); if (r.ok) setSyncPassword(''); setSyncBusy('')
+                    }}>{syncBusy === 'in' ? 'Login ho raha…' : 'Login'}</PrimaryBtn>
+                    <SoftBtn disabled={!!syncBusy} className="flex-1 !h-12" onClick={async () => {
+                      if (!syncEmailInput.trim() || syncPassword.length < 6) { setSyncMsg('Email aur kam se kam 6 harf ka password likho.'); setSyncMsgErr(true); return }
+                      setSyncBusy('up')
+                      const r = await signUpSync(syncEmailInput, syncPassword)
+                      setSyncMsg(r.message); setSyncMsgErr(!r.ok); if (r.ok) setSyncPassword(''); setSyncBusy('')
+                    }}>{syncBusy === 'up' ? 'Account ban raha…' : 'Naya Account Banao'}</SoftBtn>
+                  </div>
+                </>
+              )}
+              {syncMsg && <div className={`mt-3 border font-semibold rounded-2xl p-3 ${syncMsgErr ? 'bg-rose-50 border-rose-200 text-rose-800 dark:bg-rose-900/30 dark:border-rose-800 dark:text-rose-200' : 'bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-emerald-900/30 dark:border-emerald-800 dark:text-emerald-200'}`}>{syncMsg}</div>}
             </Card>
             <Card>
               <h3 className="font-extrabold mb-1 flex items-center gap-2"><Icon name="archive" size={19} className="text-slate-400" />Backup</h3>

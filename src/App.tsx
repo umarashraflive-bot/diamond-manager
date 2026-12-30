@@ -55,6 +55,7 @@ export default function App() {
   const [backupPopup, setBackupPopup] = useState(false)
   const [syncEmailInput, setSyncEmailInput] = useState('')
   const [syncPassword, setSyncPassword] = useState('')
+  const [showSyncPassword, setShowSyncPassword] = useState(false)
   const [syncBusy, setSyncBusy] = useState('')
   const [syncMsg, setSyncMsg] = useState('')
   const [syncMsgErr, setSyncMsgErr] = useState(false)
@@ -383,10 +384,13 @@ export default function App() {
                     login karte hi record khud wapas aa jayega. Pehli dafa login par is phone wala record cloud par jayega, udega nahi.
                   </p>
                   <div className="space-y-2 mt-3">
-                    <TextInput type="email" autoComplete="email" value={syncEmailInput}
+                    <TextInput type="email" autoComplete="email" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={syncEmailInput}
                       onChange={e => setSyncEmailInput(e.target.value)} placeholder="Email" aria-label="Cloud sync email" className="w-full" />
-                    <TextInput type="password" autoComplete="current-password" value={syncPassword}
-                      onChange={e => setSyncPassword(e.target.value)} placeholder="Password (kam se kam 6 harf)" aria-label="Cloud sync password" className="w-full" />
+                    <div className="flex gap-2">
+                      <TextInput type={showSyncPassword ? 'text' : 'password'} autoComplete="current-password" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={syncPassword}
+                        onChange={e => setSyncPassword(e.target.value)} placeholder="Password (kam se kam 6 harf)" aria-label="Cloud sync password" className="flex-1" />
+                      <SoftBtn className="!h-12 shrink-0" onClick={() => setShowSyncPassword(v => !v)}>{showSyncPassword ? 'Chhupao' : 'Dikhao'}</SoftBtn>
+                    </div>
                   </div>
                   <div className="flex gap-2 mt-3">
                     <PrimaryBtn disabled={!!syncBusy} className="flex-1 !h-12" onClick={async () => {

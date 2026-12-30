@@ -23,14 +23,60 @@ const SUPABASE_URL = 'https://anxskbxgjesmqimeaavw.supabase.co'
 const SUPABASE_ANON_KEY =
   'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImFueHNrYnhnamVzbXFpbWVhYXZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTg1ODQyNzIsImV4cCI6MjExNDE2MDI3Mn0.pAwQhA0ORdsX2-TO4uVTaFfHpLCrJFWlmBa4VtdinGg'
 
+/**
+ * Session storage that never throws. The single-file web demo is often opened
+ * inside a sandboxed preview (file:// or an in-app viewer) where touching
+ * localStorage throws a SecurityError; Supabase auth would then fail the
+ * login even with the right password, while the APK (normal WebView storage)
+ * works. Fall back to in-memory storage there: login + sync still work for
+ * that session, it just is not remembered after closing.
+ */
+const memoryStore = new Map<string, string>()
+const safeStorage = {
+  getItem: (k: string) => {
+    try { return localStorage.getItem(k) } catch { return memoryStore.get(k) ?? null }
+  },
+  setItem: (k: string, v: string) => {
+    try { localStorage.setItem(k, v) } catch { memoryStore.set(k, v) }
+  },
+  removeItem: (k: string) => {
+    try { localStorage.removeItem(k) } catch { /* ignore */ }
+    memoryStore.delete(k)
+  },
+}
+
 let client: SupabaseClient | null = null
 export function supabase(): SupabaseClient {
   if (!client) {
     client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+      auth: {
+        persistSession: true, autoRefreshToken: true, detectSessionInUrl: false,
+        storage: safeStorage,
+      },
     })
   }
   return client
+}
+
+/**
+ * Turn a Supabase auth error into a message that says what actually went
+ * wrong (the raw message/code stays visible for diagnosis). Previously every
+ * failure — wrong password, no internet, blocked request in a preview —
+ * showed the same "password check karo", which hid the real cause.
+ */
+export function authErrorMessage(error: { message?: string; code?: string; status?: number } | null | undefined): string {
+  const msg = (error?.message || '').trim()
+  const code = error?.code || ''
+  const detail = [code, msg].filter(Boolean).join(': ')
+  if (code === 'invalid_credentials' || /invalid login credentials/i.test(msg))
+    return 'Login nahi hua: email ya password ghalat hai. Password ahista se check kar ke dobara likho.' + (detail ? ` (${detail})` : '')
+  if (code === 'email_not_confirmed' || /email not confirmed/i.test(msg))
+    return 'Login nahi hua: email confirm nahi hua. Email par aaya confirmation link kholo, phir login karo.' + (detail ? ` (${detail})` : '')
+  if (error?.status === 429 || /rate limit|too many/i.test(msg))
+    return 'Login nahi hua: bohat zyada koshishein ho gayi hain. Kuch minute ruk kar dobara try karo.' + (detail ? ` (${detail})` : '')
+  if (/failed to fetch|network|load failed|fetch/i.test(msg) || !msg)
+    return 'Login nahi hua: internet se rabta nahi ho raha. Internet check karo; agar demo kisi app ke andar khula hai to file ko browser (Chrome) mein khol kar try karo.' + (detail ? ` (${detail})` : '')
+  return 'Login nahi hua.' + (detail ? ` Wajah: ${detail}` : '')
 }
 
 export type { User }

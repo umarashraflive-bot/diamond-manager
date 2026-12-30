@@ -23,13 +23,23 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { DB, emptyDB, Purchase, Customer, Sale, Allocation, Payment } from './types'
 import { uid, today, fmt, cleanChametId, hashPin, isHashedPin, verifyPin, isValidDate } from './utils'
-import { supabase, stripPin, decideSync, withLocalPin, estimateLocalUpdatedAt, type User } from './sync'
+import { supabase, stripPin, decideSync, withLocalPin, estimateLocalUpdatedAt, authErrorMessage, type User } from './sync'
 
-const KEY = 'diamond-manager-v1'
-const UPDATED_KEY = 'diamond-manager-v1-updated-at'
-export const PRE_IMPORT_KEY = 'diamond-manager-pre-import-backup'
+/**
+ * The single-file web demo sets window.__DM_DEMO__ before the app loads.
+ * In demo mode the record lives under separate localStorage keys, so the
+ * demo always starts from an empty record (then login downloads the real
+ * cloud record) and never reads or touches the real app/web record saved
+ * in the same browser. The APK and hosted web build never set the flag,
+ * so their keys and record are exactly as before.
+ */
+const IS_DEMO = typeof window !== 'undefined' &&
+  (window as unknown as { __DM_DEMO__?: boolean }).__DM_DEMO__ === true
+const KEY = IS_DEMO ? 'diamond-manager-demo-v1' : 'diamond-manager-v1'
+const UPDATED_KEY = IS_DEMO ? 'diamond-manager-demo-v1-updated-at' : 'diamond-manager-v1-updated-at'
+export const PRE_IMPORT_KEY = IS_DEMO ? 'diamond-manager-demo-pre-import-backup' : 'diamond-manager-pre-import-backup'
 /** Losing side of a cloud sync conflict is preserved here before overwrite. */
-export const PRE_SYNC_KEY = 'diamond-manager-pre-sync-backup'
+export const PRE_SYNC_KEY = IS_DEMO ? 'diamond-manager-demo-pre-sync-backup' : 'diamond-manager-pre-sync-backup'
 
 /** All Chamet IDs of a customer (first = default). Old data falls back to the single chametId. */
 export function customerIds(c: Customer): string[] {
@@ -778,15 +788,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     syncEmail: syncUser?.email || '',
     syncStatus, lastSyncAt, syncError,
     signUpSync: async (email, password) => {
-      const { data, error } = await supabase().auth.signUp({ email: email.trim(), password })
-      if (error) return { ok: false, message: 'Account nahi bana: ' + error.message }
+      let data, error
+      try { ({ data, error } = await supabase().auth.signUp({ email: email.trim().toLowerCase(), password })) }
+      catch (e) { return { ok: false, message: authErrorMessage(e as { message?: string }) } }
+      if (error) return { ok: false, message: 'Account nahi bana. ' + authErrorMessage(error) }
       if (!data.session)
         return { ok: true, message: 'Account ban gaya hai. Email par confirmation link aaya hoga, woh khol kar phir yahan login karo.' }
       return { ok: true, message: 'Account ban gaya aur login bhi ho gaya. Record cloud par sync ho raha hai.' }
     },
     signInSync: async (email, password) => {
-      const { error } = await supabase().auth.signInWithPassword({ email: email.trim(), password })
-      if (error) return { ok: false, message: 'Login nahi hua. Email/password check karo.' }
+      let error
+      try { ({ error } = await supabase().auth.signInWithPassword({ email: email.trim().toLowerCase(), password })) }
+      catch (e) { return { ok: false, message: authErrorMessage(e as { message?: string }) } }
+      if (error) return { ok: false, message: authErrorMessage(error) }
       return { ok: true, message: 'Login ho gaya. Record sync ho raha hai.' }
     },
     signOutSync: async () => { await supabase().auth.signOut().catch(() => { /* local session clears anyway */ }) },
